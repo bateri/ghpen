@@ -194,10 +194,23 @@ impl Client {
         // (`gh` ends with 1 where the answer has `errors`, with the `data` that could be had beside them:
         // that is the answer of an organization that wants SAML for some of its repositories, and what
         // can be read is shown.)
-        let partial = answer
-            .as_ref()
-            .and_then(|answer| answer.get("data"))
-            .is_some_and(|data| !data.is_null());
+        // Only data that holds something counts (`{"repository": null}` is a refusal with its words), and
+        // never beside a rate limit.
+        let partial = answer.as_ref().is_some_and(|answer| {
+            let limited = answer
+                .get("errors")
+                .and_then(Value::as_array)
+                .is_some_and(|errors| {
+                    errors.iter().any(|error| {
+                        error.get("type").and_then(Value::as_str) == Some("RATE_LIMITED")
+                    })
+                });
+            !limited
+                && answer
+                    .get("data")
+                    .and_then(Value::as_object)
+                    .is_some_and(|data| data.values().any(|value| !value.is_null()))
+        });
         if !ran.ok && !partial {
             // (A refused call's body is on stdout as well as its words on stderr.)
             return Err(self.refused(&ran, stopped));
@@ -439,6 +452,35 @@ mod tests {
             refused.viewer(&|| false),
             Err(Problem::SignedOut(_))
         ));
+    }
+
+    #[test]
+    fn an_answer_with_nothing_in_its_data_is_a_refusal_with_its_words_even_where_gh_ended_with_one()
+    {
+        // Nothing is held under `repository`: GitHub's words are the reason, not a reader's own.
+        let none = Client::new(Scripted::new(vec![said(
+            false,
+            r#"{"data":{"repository":null},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible"}]}"#,
+            "gh: Resource not accessible",
+        )]));
+        let called = none.graphql("Q", "query Q { repository { id } }", &json!({}), &|| false);
+        assert_eq!(
+            called,
+            Err(Problem::Failed("Resource not accessible".to_owned()))
+        );
+        // A limit with data beside it still pauses.
+        let limited = Client::new(Scripted::new(vec![
+            said(
+                false,
+                r#"{"data":{"viewer":{"login":"ada"}},"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#,
+                "gh: API rate limit exceeded",
+            ),
+            said(true, r#"{"resources":{}}"#, ""),
+        ]));
+        assert_eq!(
+            limited.viewer(&|| false),
+            Err(Problem::RateLimited { until: None })
+        );
     }
 
     #[test]

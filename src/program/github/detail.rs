@@ -608,6 +608,23 @@ impl Client {
 mod tests {
     use super::*;
 
+    #[test]
+    fn where_there_are_more_entries_than_are_shown_the_newest_are_kept() {
+        let comment = |day: usize| {
+            entry(
+                "comment",
+                &json!({ "author": { "login": "ada" }, "createdAt": format!("2026-11-{day:02}T10:00:00Z"), "body": format!("day {day}") }),
+            )
+        };
+        let all = entries((1..=ENTRIES_MOST + 1).map(comment).collect(), Vec::new());
+        assert_eq!(all.len(), ENTRIES_MOST);
+        assert_eq!(all.first().map(|e| e.body.as_str()), Some("day 2"));
+        assert_eq!(
+            all.last().map(|e| e.body.as_str()),
+            Some(format!("day {}", ENTRIES_MOST + 1).as_str())
+        );
+    }
+
     fn pull(extra: Value) -> Value {
         let mut base = json!({ "repository": { "pullRequest": {
             "id": "PR_1", "number": 231, "title": "Add limits", "url": "https://github.com/acme/api/pull/231",

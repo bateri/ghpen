@@ -50,7 +50,7 @@ results are one group, `search:results`, named Results, in the order GitHub gave
 `today`, is read and not used yet.
 
 Result: `list`, `seq`, `phase` (`loading`, `ready`, `error` or `paused`), `error` (the words, or
-`null`), `until` (where GitHub asked to wait: when, or `null`), `groups`, `total` (the rows the list
+`null`), `until` (where GitHub asked to wait: when it is over, a moment; a wait GitHub gave no end for is a minute from when it came, and `null` where none), `groups`, `total` (the rows the list
 holds), `matched` (how many the filter keeps), `count` (the number the list's button says: the open
 pull requests, what waits for a review, the unread notifications, the issues), `updated` (when the
 list last came) and `generation`.
@@ -216,8 +216,8 @@ Told whenever the program holds something new, and at once when the page begins 
 begins the program's asking `gh`. The message is `generation` (it goes up with every change: the page
 asks `view` again when it does), `link` (`unknown`, `missing`, `signed-out` or `ready`), `signedOut`
 (what `gh` said where the person is not signed in, or `null`), `login` (who the person is, or `null`),
-`signingIn` (a pane of `sign_in` is open), `paused` (where GitHub asked to wait: `{ until }`, or `null`;
-nothing is asked until then, or until `refresh`) and `dots` (`reviews`: a review is asked of the person
+`signingIn` (a pane of `sign_in` is open), `paused` (where GitHub asked to wait: `{ until }`, a moment, or `null`;
+nothing is asked until then, when the lists are asked for again, or until `refresh`) and `dots` (`reviews`: a review is asked of the person
 directly; `inbox`: a notification is unread) and `working` (the agents at work, by the reference of what they
 work on, `owner/name#number`: `agent` (`Claude`, `Codex`, `Cursor`) and `idle` (it has written nothing for
 10 seconds: it is done, or it waits for the person: which of them cannot be told)).

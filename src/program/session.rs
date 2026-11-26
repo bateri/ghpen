@@ -955,6 +955,18 @@ fn waiting(shared: &Shared) -> bool {
     lock(&shared.state).paused.is_some()
 }
 
+/// Lets go of the wait GitHub asked for where its end has come, and whether it did.
+fn release_wait(shared: &Shared) -> bool {
+    let mut state = lock(&shared.state);
+    let over = state.link == Some(Link::Ready)
+        && matches!(state.paused, Some(Some(until)) if until <= (shared.clock)());
+    if over {
+        state.paused = None;
+        state.generation += 1;
+    }
+    over
+}
+
 /// What is asked between the five minutes: the person's pull requests alone every half minute while the
 /// checks of some run, and the notifications every minute (the dot of their tab). Nothing while GitHub
 /// asked to wait, or `gh` is not signed in.
@@ -970,17 +982,7 @@ fn watch(shared: &Weak<Shared>) {
         checks += step;
         inbox += step;
         // (A wait that is over is let go of at once, not at the next of the five minutes.)
-        let over = {
-            let mut state = lock(&shared.state);
-            let over = state.link == Some(Link::Ready)
-                && matches!(state.paused, Some(Some(until)) if until <= (shared.clock)());
-            if over {
-                state.paused = None;
-                state.generation += 1;
-            }
-            over
-        };
-        if over {
+        if release_wait(&shared) {
             shared.changed.notify_all();
             refresh_lists(&shared);
         }
@@ -1507,6 +1509,38 @@ mod tests {
             1
         );
         assert!(!session.state().inbox_stale);
+    }
+
+    #[test]
+    fn a_wait_is_let_go_of_where_its_end_has_come_and_not_before() {
+        let session = Session::new(
+            Arc::new(Counting::default()) as Arc<dyn Gh>,
+            Paths { state: None },
+            Setup {
+                path: Vec::new(),
+                in_bateri: false,
+                folder: None,
+            },
+            Arc::new(NoRunner),
+            Duration::from_secs(3600),
+        );
+        let now = session.now();
+        let held = |link: Option<Link>, paused: Option<Option<u64>>| {
+            let mut state = session.state();
+            state.link = link;
+            state.paused = paused;
+        };
+        held(Some(Link::Ready), Some(Some(now + 100)));
+        assert!(!release_wait(&session.shared));
+        assert!(session.is_paused());
+        held(Some(Link::Ready), Some(Some(now - 1)));
+        assert!(release_wait(&session.shared));
+        assert!(!session.is_paused());
+        // (A wait with no end given is not let go of here: it was given one where it was made.)
+        held(Some(Link::Ready), Some(None));
+        assert!(!release_wait(&session.shared));
+        held(Some(Link::Missing), Some(Some(now - 1)));
+        assert!(!release_wait(&session.shared));
     }
 
     #[test]

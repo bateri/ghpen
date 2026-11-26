@@ -3,12 +3,12 @@
   "core": {
    "limit": 5000,
    "remaining": 4900,
-   "reset": 1795000000
+   "reset": 4102444800
   },
   "graphql": {
    "limit": 5000,
    "remaining": 0,
-   "reset": 1795000000
+   "reset": 4102444800
   }
  }
 }
