@@ -222,6 +222,9 @@ pub(crate) struct Canned {
     lookup_fails: std::sync::atomic::AtomicBool,
     /// The person's review that is not sent yet, as GitHub holds it: its id and how many comments are in it.
     desk: Mutex<Option<(String, u64)>>,
+    /// The conversations resolved (`true`) or opened again (`false`) since the test began, by their id: the
+    /// pull request's read says so after, as GitHub's does.
+    resolved: Mutex<std::collections::HashMap<String, bool>>,
 }
 
 impl Canned {
@@ -241,6 +244,7 @@ impl Canned {
             lost_made: std::sync::atomic::AtomicBool::new(false),
             lookup_fails: std::sync::atomic::AtomicBool::new(false),
             desk: Mutex::new(None),
+            resolved: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -310,6 +314,13 @@ impl Canned {
                 }
                 None => Err(not_pending),
             },
+            "ResolveThread" | "UnresolveThread" => {
+                self.resolved
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(variable("thread"), operation == "ResolveThread");
+                Ok(made.to_owned())
+            }
             "SubmitReview" | "DiscardReview" => match desk.as_ref() {
                 Some((id, _)) if *id == variable("review") => {
                     *desk = None;
@@ -321,15 +332,33 @@ impl Canned {
         }
     }
 
-    /// The pull request as GitHub says it, with the review begun in it where there is one.
+    /// The pull request as GitHub says it, with the review begun in it where there is one and the
+    /// conversations resolved or opened again since.
     fn with_desk(&self, text: String) -> String {
-        let Some((id, count)) = self.desk() else {
+        let desk = self.desk();
+        let resolved = self
+            .resolved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if desk.is_none() && resolved.is_empty() {
             return text;
-        };
+        }
         let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else {
             return text;
         };
-        if let Some(pull) = value["data"]["repository"]["pullRequest"].as_object_mut() {
+        let pull = &mut value["data"]["repository"]["pullRequest"];
+        if let Some(nodes) = pull["reviewThreads"]["nodes"].as_array_mut() {
+            for thread in nodes {
+                let id = thread["id"].as_str().unwrap_or_default().to_owned();
+                if let Some(&now) = resolved.get(&id) {
+                    thread["isResolved"] = now.into();
+                    thread["viewerCanResolve"] = (!now).into();
+                    thread["viewerCanUnresolve"] = now.into();
+                }
+            }
+        }
+        if let (Some((id, count)), Some(pull)) = (desk, pull.as_object_mut()) {
             pull.insert(
                 "pending".to_owned(),
                 serde_json::json!({ "nodes": [{ "id": id, "comments": { "totalCount": count } }] }),
@@ -2687,7 +2716,18 @@ fn a_conversation_is_resolved_and_opened_again_once_each_by_the_key_and_by_the_p
         sent_variables(&gh, "ResolveThread", 0)["thread"],
         "PRRT_231_a"
     );
-    page.advance(0.6).expect("a moment");
+    // Resolved, it is one line until it is shown, as GitHub folds it; the keyboard stays on it, and Enter
+    // shows it again (where it can be opened again).
+    page.wait_for(WITHIN, |page| pressable(page, "talk-show:PRRT_231_a"))
+        .unwrap_or_else(|why| panic!("folded: {why:?}; {}", said(&page)));
+    assert!(
+        !pressable(&page, "talk-resolve:PRRT_231_a"),
+        "{}",
+        said(&page)
+    );
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| pressable(page, "talk-resolve:PRRT_231_a"))
+        .unwrap_or_else(|why| panic!("shown again: {why:?}; {}", said(&page)));
     assert_eq!(
         (gh.times("ResolveThread"), gh.times("UnresolveThread")),
         (1, 1)

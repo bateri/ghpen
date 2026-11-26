@@ -759,8 +759,9 @@ function talk.resolve(thread)
 			-- (Not `failed`: an answer on its way from the same box is still on its way.)
 			return problem(slot, err)
 		end
-		-- (The box stays as it is: the person was looking at it.)
-		T.shown[thread.id] = true
+		-- A resolved one folds to its line, as GitHub folds it; the keyboard stays on it, and Enter or Show
+		-- opens it again. One opened again is a box whatever it was.
+		T.shown[thread.id] = nil
 		refreshed()
 		return true
 	end)
