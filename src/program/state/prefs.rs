@@ -15,6 +15,8 @@ pub struct Prefs {
     pub panel: Option<u32>,
     /// The list the person last looked at (`mine`, `reviews`, `inbox`, `issues`).
     pub list: Option<String>,
+    /// How the diff of a file is shown (`unified` or `split`), for every pull request.
+    pub diff: Option<String>,
     /// What the last agent was started with: which (`claude`), where it works (`here`, `worktree`) and
     /// where its pane went (`split`, `tab`).
     pub agent: Option<String>,
@@ -40,6 +42,9 @@ pub fn load(dir: &Path) -> Prefs {
     prefs.list = prefs
         .list
         .filter(|list| matches!(list.as_str(), "mine" | "reviews" | "inbox" | "issues"));
+    prefs.diff = prefs
+        .diff
+        .filter(|view| matches!(view.as_str(), "unified" | "split"));
     prefs.agent = prefs
         .agent
         .filter(|agent| crate::work::agents::Agent::parse(agent).is_some());
@@ -114,6 +119,7 @@ mod tests {
         let prefs = Prefs {
             panel: Some(520),
             list: Some("reviews".to_owned()),
+            diff: Some("split".to_owned()),
             agent: Some("codex".to_owned()),
             folder: Some("worktree".to_owned()),
             place: Some("tab".to_owned()),
@@ -124,7 +130,7 @@ mod tests {
         assert_eq!(load(&dir.path().join("state")), prefs);
         std::fs::write(
             dir.path().join("prefs.json"),
-            r#"{"panel":999999,"list":"elsewhere","agent":"gemini","folder":"there","place":"floor","repos":["not a repo","../x","acme/api","acme/api"]}"#,
+            r#"{"panel":999999,"list":"elsewhere","diff":"three","agent":"gemini","folder":"there","place":"floor","repos":["not a repo","../x","acme/api","acme/api"]}"#,
         )
         .unwrap();
         let loaded = load(dir.path());

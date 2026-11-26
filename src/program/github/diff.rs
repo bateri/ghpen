@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use super::{Client, Problem, validate};
-use crate::model::diff::{FileDiff, parse_patch};
+use crate::model::diff::{FileDiff, pair_lines, parse_patch};
 
 /// The pages of the list that are asked for (a hundred files each).
 const PAGES_MOST: u32 = 3;
@@ -47,6 +47,7 @@ pub fn find(text: &str, path: &str) -> Result<Option<FileDiff>, Problem> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         too_large: lines.is_none(),
+        pairs: lines.as_deref().map(pair_lines).unwrap_or_default(),
         lines: lines.unwrap_or_default(),
     }))
 }

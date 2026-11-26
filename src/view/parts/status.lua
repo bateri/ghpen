@@ -250,6 +250,12 @@ function status.diff()
 		start[#start + 1] = { key = "lines", words = keyed({ "shift+up", "shift+down" }, "lines"), priority = 7 }
 		start[#start + 1] = { key = "diff_comment", words = hint({ "diff_comment" }, "comment"), priority = 9 }
 		start[#start + 1] = { key = "talk_next", words = hint({ "talk_next" }, "next conversation"), priority = 6 }
+		if diff.two() then
+			start[#start + 1] = { key = "diff_sides", words = keyed({ "h", "l" }, "sides"), priority = 5 }
+		end
+		if diff.switchable() then
+			start[#start + 1] = { key = "diff_view", words = hint({ "diff_view" }, diff.two_words()), priority = 5 }
+		end
 		start[#start + 1] = { key = "page", words = keyed({ "space" }, "page down"), priority = 5 }
 		start[#start + 1] = { key = "diff_review", words = hint({ "diff_review" }, "review"), priority = 4 }
 		start[#start + 1] = refresh

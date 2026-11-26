@@ -1779,8 +1779,6 @@ mod tests {
         ));
     }
 
-    /// The only place a write is spelled in the program's source is this file: a mutation, a method of
-    /// its own, the verdict a dismissal is.
     const REVIEW_ID: &str = "PRR_kwDOreview1";
     const THREAD_ID: &str = "PRRT_kwDOthread1";
 
@@ -2016,6 +2014,8 @@ mod tests {
         );
     }
 
+    /// The only place a write is spelled in the program's source is this file: a mutation, a method of
+    /// its own, the verdict a dismissal is.
     #[test]
     fn no_other_file_of_the_program_names_a_write() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/program");

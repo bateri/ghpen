@@ -154,6 +154,25 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.type_text("These two lines want a name, and the wait is in the plan.")?;
     page.advance(0.6)?;
     save(&page, &fonts, Palette::Dark, "diff-comment.png");
+    // Two sides: what was before the change at the left, what is after it at the right, the gaps hatched, and a
+    // conversation with an empty box as tall at the other side.
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.click("file:1")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })?;
+    page.press("s")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.editor_text("diff-left").is_some() && page.editor_text("diff-right").is_some()
+    })?;
+    page.advance(0.8)?;
+    page.press("shift+c")?;
+    page.press("shift+c")?;
+    page.advance(1.0)?;
+    save(&page, &fonts, Palette::Dark, "diff-split.png");
+    save(&page, &fonts, Palette::Light, "light-diff-split.png");
     // A file that is new has one column of numbers; a pane that is narrow has no column of files.
     let mut page = lists(BIG, &fonts)?;
     opened(&mut page, "Blocked: 1 check failing")?;

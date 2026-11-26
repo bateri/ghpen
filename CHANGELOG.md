@@ -78,6 +78,11 @@
   take out a comment of yours that waits (`Backspace`, it asks first). A resolved one is a line until it is shown.
   `Shift+C` goes from conversation to conversation, and a click on one in the pull request opens the diff at its
   line.
+- **Two sides.** Unified | Split above the diff (`S`) shows what was before the change at the left and what is
+  after it at the right, a line that was changed beside its new one and the gaps hatched; a conversation has an empty
+  box as tall at the other side, and the two sides scroll together. It is kept for every pull request. A file that is
+  new or gone, and a pane with less than 400 points for a side, stay in one column. `H` and `L` go from side to side,
+  and a comment on the left is on the line that was.
 - **Viewed and the files.** `Shift+V` marks the file viewed on GitHub, and a column of the files (in a pane
   wide enough) shows which are, with a mark on the ones that have conversations.
 

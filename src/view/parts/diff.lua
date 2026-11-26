@@ -21,8 +21,16 @@ local b, u, S, SIZE, act = kit.b, kit.u, kit.S, kit.SIZE, kit.act
 
 local diff = {}
 
+-- The editor of the one column, and the two of the two sides: what was before the change at the left, what
+-- is after it at the right.
 local EDITOR = "diff"
+local LEFT, RIGHT = "diff-left", "diff-right"
 diff.EDITOR = EDITOR
+
+-- Whether `name` is an editor of the diff.
+function diff.owns(name)
+	return name == EDITOR or name == LEFT or name == RIGHT
+end
 
 -- What of the editor's room goes to a line's numbers and mark, in characters: five for each number and the
 -- space after it (a file that is all new or all gone has one), the mark and the spaces between (a no-break
@@ -37,20 +45,40 @@ local BAR_WIDTH = 5
 -- How wide a character of the editor's text is, points, as nearly as it is said: what a box under a line
 -- keeps at its start (the gutter and the numbers), so that it stands under the code.
 local CHAR = 8.4
+-- Each side of the two is at least this wide, points; the space between the lines of a hatched gap, and the most
+-- rows one gap is made of (a taller one is cut in more).
+local SIDE_LEAST = 400
+local HATCH_STEP = 9
+local GAP_ROWS = 150
+-- The name of the place of the first character of the text: its box is as tall as a row.
+local ROW = "row"
 
 -- The state: the file that is open, what was read of each (`kept`, by pull request and path: a file the
 -- person has been to is not asked for again), and the editor's language.
 local D = {
 	open = nil,
 	kept = {},
-	-- Whether the editor was in the last frame drawn, and which file's lines it has.
-	mounted = false,
-	loaded = nil,
-	syntax = nil,
-	viewport = nil,
-	-- The text of the file is in the editor (it said so), and what the editor holds of the selection.
-	ready = false,
+	-- The editors that were in the last frame drawn; the languages' colours of each; what each told of its
+	-- viewport.
+	mounted = {},
+	syntaxes = {},
+	viewports = {},
+	-- The text of the file is in the editor (it said so), by editor; what the editor that has the person's
+	-- selection holds of it, and which editor that is.
+	ready = {},
 	selection = nil,
+	active = nil,
+	-- How the diff is shown, as the person chose (`unified` or `split`; nil until the program says).
+	mode = nil,
+	-- How tall a row of the editor is, as its first character's box says.
+	row = nil,
+	row_sent = nil,
+	-- Of the two sides: where each was last scrolled to, and the places each was sent to (what it tells of
+	-- going there is its echo, and is not the person's).
+	at = {},
+	asked = { [LEFT] = {}, [RIGHT] = {} },
+	-- What stands in the zones of each side, in the frame drawn last.
+	items = { left = {}, right = {} },
 	-- Files marked viewed or not that GitHub has not said so of yet, by path.
 	viewing = {},
 	-- The file and the line the diff was left from to write the review (Cancel comes back to them).
@@ -74,20 +102,30 @@ end
 -- is (`by_new` of the lines that are there after the change, `by_old` of those that were before): a
 -- conversation stands under the line its number says. `file.status` says whether the file is new or gone,
 -- and then it has one column of numbers.
-local function build(file)
+local function build(file, opts)
+	opts = opts or {}
+	local list = opts.lines or file.lines
 	local texts = {}
 	local grounds, looks, widgets = {}, {}, {}
 	local starts, rows, by_new, by_old = {}, {}, {}, {}
 	local at = 1
 	local run = nil
 	local one = file.status == "added" or file.status == "removed"
+	local show_old, show_new
+	if opts.numbers == "old" then
+		show_old, show_new = true, false
+	elseif opts.numbers == "new" then
+		show_old, show_new = false, true
+	else
+		show_old, show_new = not one or file.status == "removed", not one or file.status == "added"
+	end
 	local function end_run()
 		if run ~= nil then
 			grounds[#grounds + 1] = run
 			run = nil
 		end
 	end
-	for _, line in file.lines do
+	for _, line in list do
 		local text = line.text
 		local from, to = at, at + #text
 		texts[#texts + 1] = text
@@ -122,10 +160,10 @@ local function build(file)
 		local mark = kind == "add" and "+" or kind == "del" and "\u{2212}" or SPACE
 		local ink = kind == "add" and "success" or kind == "del" and "error" or "dim"
 		local pieces = {}
-		if not one or file.status == "removed" then
+		if show_old then
 			pieces[#pieces + 1] = { string.rep(SPACE, NUMBER - #before) .. before .. SPACE, color = "dim" }
 		end
-		if not one or file.status == "added" then
+		if show_new then
 			pieces[#pieces + 1] = { string.rep(SPACE, NUMBER - #after) .. after .. SPACE, color = "dim" }
 		end
 		pieces[#pieces + 1] = { mark .. SPACE, color = ink }
@@ -139,7 +177,7 @@ local function build(file)
 		}
 		at = to + 1
 	end
-	local last = file.lines[#file.lines]
+	local last = list[#list]
 	if run ~= nil and last ~= nil and last.text == "" then
 		-- An empty line added or taken away at the very end: a range that ends where a line starts stops at
 		-- the line before, so the document ends with one more line (empty, unmarked) for the range to end at.
@@ -168,7 +206,7 @@ local function build(file)
 		by_new = by_new,
 		by_old = by_old,
 		-- What stands before the code, in characters, for the boxes under the lines.
-		chars = (one and 1 or 2) * (NUMBER + 1) + 2,
+		chars = ((show_old and 1 or 0) + (show_new and 1 or 0)) * (NUMBER + 1) + 2,
 	}
 end
 
@@ -186,6 +224,9 @@ local function decorations(built, version)
 	end
 	for _, item in built.bars do
 		all[#all + 1] = item
+	end
+	if #built.text > 0 then
+		all[#all + 1] = { from = 1, to = 2, anchor = ROW }
 	end
 	return { decorate = "diff", version = version, from = 1, to = #built.text + 1, decorations = all }
 end
@@ -238,65 +279,220 @@ local function detail_now()
 	return act.panel_detail ~= nil and act.panel_detail() or nil
 end
 
--- What the boxes under the lines are given: what the program told, the file's path and its lines.
+-- How the diff is shown as the person chose it: kept by the program for every pull request.
+local function mode()
+	if D.mode == nil then
+		D.mode = S.boot ~= nil and S.boot.diff == "split" and "split" or "unified"
+	end
+	return D.mode
+end
+
+-- Whether a side is wide enough for the code: the page, less the column of the files (which is counted
+-- where the page has none, so that the choice does not come and go with it), in two.
+local function fits()
+	return S.width - SIZE.files >= 2 * SIDE_LEAST
+end
+
+-- Why the file cannot be shown in two sides, in the words of the tip of the choice; nil where it can (or the
+-- lines are not read yet).
+local function one_side_why(file, entry)
+	if not fits() then
+		return "The pane is too narrow for two sides"
+	end
+	if entry == nil or entry.state ~= "ready" or file == nil then
+		return nil
+	end
+	local name = string.match(file.path, "([^/]+)$") or file.path
+	local status = entry.file ~= nil and entry.file.status or file.status
+	if status == "added" then
+		return name .. " is new: it has one side"
+	elseif status == "removed" then
+		return name .. " is gone: it has one side"
+	elseif entry.file == nil or entry.file.tooLarge == true or entry.file.pairs == nil or #entry.file.pairs == 0 then
+		return "There are no lines to put side by side"
+	end
+	return nil
+end
+
+-- The two sides of the file, made of what the program said of how the lines stand in rows (`pairs`): the lines
+-- of each side as a document of its own, which row each is in, and where the conversations are by row.
+local function split_of(entry)
+	if entry.split ~= nil then
+		return entry.split
+	end
+	local lines = entry.file.lines
+	local left, right = {}, {}
+	for _, pair in entry.file.pairs do
+		if pair[1] ~= 0 then
+			left[#left + 1] = lines[pair[1]]
+		end
+		if pair[2] ~= 0 then
+			right[#right + 1] = lines[pair[2]]
+		end
+	end
+	local split = {
+		left = build(entry.file, { lines = left, numbers = "old" }),
+		right = build(entry.file, { lines = right, numbers = "new" }),
+		doc_of_row = { left = {}, right = {} },
+		row_of_doc = { left = {}, right = {} },
+		map = { by_new = {}, by_old = {} },
+		rows = #entry.file.pairs,
+	}
+	local at = { left = 0, right = 0 }
+	for row, pair in entry.file.pairs do
+		for place, which in { "left", "right" } do
+			local index = pair[place]
+			if index ~= 0 then
+				at[which] += 1
+				split.doc_of_row[which][row] = at[which]
+				split.row_of_doc[which][at[which]] = row
+				local number = which == "left" and lines[index].old or lines[index].new
+				if number ~= nil then
+					split.map[which == "left" and "by_old" or "by_new"][number] = row
+				end
+			end
+		end
+	end
+	entry.split = split
+	return split
+end
+
+-- The editors the file is shown in, in the order they stand in, each `{ name, built, which }` (`which` is the
+-- side its lines are of: `both` in the one column).
+local function layout_of(file, entry)
+	if entry == nil or entry.state ~= "ready" or entry.built == nil then
+		return {}
+	end
+	if mode() == "split" and one_side_why(file, entry) == nil then
+		local split = split_of(entry)
+		return {
+			{ name = LEFT, built = split.left, which = "left" },
+			{ name = RIGHT, built = split.right, which = "right" },
+		}
+	end
+	return { { name = EDITOR, built = entry.built, which = "both" } }
+end
+
+local function item_named(file, entry, name)
+	for _, one in layout_of(file, entry) do
+		if one.name == name then
+			return one
+		end
+	end
+	return nil
+end
+
+-- What the boxes under the lines are given: what the program told, the file's path and how its lines stand
+-- (where the numbers of the lines are, by line of the document, or by row in two sides).
 local function context()
 	local open, file, entry = current()
 	if open == nil or entry == nil or entry.built == nil then
 		return nil
 	end
-	return { detail = detail_now(), path = file.path, built = entry.built }
+	local items = layout_of(file, entry)
+	local built = #items == 2 and split_of(entry).map or entry.built
+	return { detail = detail_now(), path = file.path, built = built, file = file, entry = entry, items = items }
 end
 
--- The keyboard is the code's: the editor has it.
+-- The editor the keyboard goes back to: the one the person last had a caret in, else the one at the right.
+local function code_name()
+	if D.active ~= nil and D.mounted[D.active] then
+		return D.active
+	elseif D.mounted[RIGHT] then
+		return RIGHT
+	end
+	return EDITOR
+end
+
+-- The keyboard is the code's: an editor has it.
 local function to_code()
-	return u:focus(u:field(EDITOR))
+	return u:focus(u:field(code_name()))
 end
 diff.to_code = to_code
 
 -- --- The language ----------------------------------------------------------------------------------
 
-local function end_syntax()
-	local syntax = D.syntax
+local function end_syntax(name)
+	local syntax = D.syntaxes[name]
 	if syntax ~= nil then
-		kit.syntaxes[EDITOR] = nil
-		D.syntax = nil
+		kit.syntaxes[name] = nil
+		D.syntaxes[name] = nil
 		local ends = syntax:close()
 		if #ends > 0 then
-			kit.gather({ editor = { [EDITOR] = ends } })
+			kit.gather({ editor = { [name] = ends } })
 		end
 	end
 end
 
--- The editor's language for the file at `path`, as its name says one.
-local function begin_syntax(path)
-	end_syntax()
+local function end_syntaxes()
+	for _, name in { EDITOR, LEFT, RIGHT } do
+		end_syntax(name)
+	end
+end
+
+-- The editor `name`'s language for the file at `path`, as its name says one.
+local function begin_syntax(name, path)
+	end_syntax(name)
 	local description = languages.detect(path)
 	local language = description ~= nil and languages.load(description) or nil
 	if language == nil or language.syntax == nil then
 		return
 	end
-	D.syntax = Syntax.new(language.syntax, EDITOR, { step = 4096, margin = 60, tab_width = 4 })
-	kit.syntaxes[EDITOR] = D.syntax
-	if D.viewport ~= nil then
-		D.syntax:handle(D.viewport)
+	local syntax = Syntax.new(language.syntax, name, { step = 4096, margin = 60, tab_width = 4 })
+	D.syntaxes[name] = syntax
+	kit.syntaxes[name] = syntax
+	if D.viewports[name] ~= nil then
+		syntax:handle(D.viewports[name])
 	end
 end
 
 -- --- Reading a file --------------------------------------------------------------------------------
 
--- Puts the lines of the file that is open in the editor, which is on the page. The reply.
-local function load_current()
+-- Puts the lines of the file that is open in the editor `name`, which is on the page. The reply.
+local function load_editor(name)
 	local open, file, entry = current()
-	if entry == nil or entry.state ~= "ready" or entry.built == nil then
+	local one = item_named(file, entry, name)
+	if one == nil then
 		return nil
 	end
-	D.loaded = key_of(open, file)
-	D.ready = false
+	D.ready[name] = false
 	D.selection = nil
 	talk.forget()
-	begin_syntax(file.path)
-	-- (The keyboard stays in the conversation the diff was opened to, where it was.)
-	return b.merge({ redraw = true, editor = { [EDITOR] = { load = entry.built.text } } }, talk.focused() == nil and to_code() or nil)
+	-- (What the editor showed of the file before is not what the language is to be told of: its viewport
+	-- comes again with the lines.)
+	D.viewports[name] = nil
+	begin_syntax(name, file.path)
+	local reply = { redraw = true, editor = { [name] = { load = one.built.text } } }
+	-- (The keyboard stays in the conversation the diff was opened to, where it was; it is the code's at the
+	-- right, where the lines are that are after the change.)
+	if one.which ~= "left" and talk.focused() == nil then
+		return b.merge(reply, to_code())
+	end
+	return reply
+end
+
+-- The lines of the file are given to the editors that are on the page (the others take them when they are).
+local function load_current()
+	local _, file, entry = current()
+	local reply = nil
+	for _, one in layout_of(file, entry) do
+		if D.mounted[one.name] then
+			reply = b.merge(reply, load_editor(one.name))
+		end
+	end
+	return reply
+end
+
+-- Whether the editors the file is shown in are on the page.
+local function mounted_now()
+	local _, file, entry = current()
+	local items = layout_of(file, entry)
+	for _, one in items do
+		if not D.mounted[one.name] then
+			return false
+		end
+	end
+	return #items > 0
 end
 
 -- Asks the program for the lines of the file that is open, unless they were asked for.
@@ -320,7 +516,7 @@ local function ask()
 		-- The file the person is on, with the editor already on the page (the one before it was ready
 		-- too): it is given the lines now; otherwise the editor, when it is made, asks for them.
 		local _, _, now = current()
-		if now == entry and D.mounted and entry.built ~= nil then
+		if now == entry and entry.built ~= nil and mounted_now() then
 			return load_current()
 		end
 		return true
@@ -343,8 +539,7 @@ function diff.show(info, files, index, place, thread)
 		files = files,
 		index = index,
 	}
-	D.loaded = nil
-	D.ready = false
+	D.ready = {}
 	D.place = place
 	talk.close()
 	if thread ~= nil then
@@ -352,7 +547,7 @@ function diff.show(info, files, index, place, thread)
 	end
 	ask()
 	local _, _, entry = current()
-	if entry ~= nil and entry.state == "ready" and entry.built ~= nil and D.mounted then
+	if entry ~= nil and entry.state == "ready" and entry.built ~= nil and mounted_now() then
 		return b.merge(load_current(), thread ~= nil and u:focus(nil) or nil)
 	end
 	return thread ~= nil and u:focus(nil) or true
@@ -368,13 +563,13 @@ function diff.close()
 		return nil
 	end
 	D.open = nil
-	D.loaded = nil
-	D.mounted = false
-	D.ready = false
+	D.mounted = {}
+	D.ready = {}
 	D.place = nil
 	D.selection = nil
+	D.active = nil
 	talk.close()
-	end_syntax()
+	end_syntaxes()
 	return b.merge({ redraw = true }, u:focus(nil))
 end
 
@@ -397,13 +592,14 @@ function diff.go(to)
 		return true
 	end
 	open.index = to
-	D.loaded = nil
-	D.ready = false
+	D.ready = {}
 	D.place = nil
 	talk.close()
+	-- (An editor the new file is not shown in keeps no language of the one before.)
+	end_syntaxes()
 	ask()
 	local _, _, entry = current()
-	if entry ~= nil and entry.state == "ready" and entry.built ~= nil and D.mounted then
+	if entry ~= nil and entry.state == "ready" and entry.built ~= nil and mounted_now() then
 		return load_current()
 	end
 	return true
@@ -416,7 +612,6 @@ function diff.refresh()
 		return nil
 	end
 	D.kept[key_of(open, file)] = nil
-	D.loaded = nil
 	ask()
 	act.panel_refresh()
 	return true
@@ -431,14 +626,15 @@ end
 -- --- Where the caret is, and what a comment is on ------------------------------------------------------
 
 -- What a comment on the lines `from` to `to` of the document is on, as GitHub says it: the side of the
--- line the caret (`head`) is on, the lines of that side in reach (a range stays in its hunk), and where
--- the last of them is. Nil where the lines have no number (a hunk's head).
-local function aim_of(built, head, from, to)
+-- line the caret (`head`) is on (the one asked for, where the lines are of one side), the lines of that side in
+-- reach (a range stays in its hunk), and where the last of them is. Nil where the lines have no number (a
+-- hunk's head).
+local function aim_of(built, head, from, to, side)
 	local row = built.rows[head]
 	if row == nil or (row.old == nil and row.new == nil) then
 		return nil
 	end
-	local side = row.kind == "del" and "left" or "right"
+	side = side or (row.kind == "del" and "left" or "right")
 	local lo, hi = head, head
 	while lo > 1 and built.rows[lo - 1].kind ~= "hunk" do
 		lo -= 1
@@ -464,36 +660,59 @@ local function aim_of(built, head, from, to)
 	return { line = last, side = side, start = first < last and first or nil, index = index }
 end
 
--- The line of the document a place of its text is on.
-local function line_at(at)
-	return b.layout.line_of(EDITOR, at) or 1
+-- The line of the document of the editor `name` a place of its text is on.
+local function line_at(name, at)
+	return b.layout.line_of(name, at) or 1
+end
+
+-- The side the lines of an editor are of, for a comment: the left of the two sides is the lines before the
+-- change, whatever they are (the code that was not changed too).
+local function side_of(one)
+	return one.which == "left" and "left" or nil
+end
+
+-- The lines a selection of the editor `one` takes, first and last, as lines of its document: a selection that
+-- ends where a line starts does not take that line.
+local function lines_of(one, selection)
+	local name = one.name
+	local low, high = math.min(selection.anchor, selection.head), math.max(selection.anchor, selection.head)
+	local from, to = line_at(name, low), line_at(name, high)
+	if low == high then
+		local head = line_at(name, selection.head)
+		return head, head
+	elseif to > from and b.layout.line_start(name, to) == high then
+		to -= 1
+	end
+	return from, to
+end
+
+-- The editor that has what the person selected, where it is on the page.
+local function selected_item()
+	local _, file, entry = current()
+	local selection = D.selection
+	if selection == nil then
+		return nil
+	end
+	return item_named(file, entry, selection.editor)
 end
 
 -- What a comment is on where the caret is: the lines selected, or the one line.
-local function aim_at_caret(built)
-	local selection = D.selection
-	if selection == nil then
+local function aim_at_caret()
+	local one = selected_item()
+	if one == nil then
 		return nil
 	end
-	local head = line_at(selection.head)
-	local low, high = math.min(selection.anchor, selection.head), math.max(selection.anchor, selection.head)
-	local from, to = line_at(low), line_at(high)
-	if low == high then
-		from, to = head, head
-	elseif to > from and b.layout.line_start(EDITOR, to) == high then
-		-- (A selection that ends where a line starts does not take that line.)
-		to -= 1
-	end
-	return aim_of(built, head, from, to)
+	local from, to = lines_of(one, D.selection)
+	return aim_of(one.built, line_at(one.name, D.selection.head), from, to, side_of(one))
 end
 
 -- What the caret is on, by the number of the line of the file that is new (nil where it is on none).
-local function caret_line(built)
-	local selection = D.selection
-	if selection == nil then
+local function caret_line()
+	local one = selected_item()
+	if one == nil then
 		return nil
 	end
-	local row = built.rows[line_at(selection.head)]
+	local row = one.built.rows[line_at(one.name, D.selection.head)]
 	return row ~= nil and row.new or nil
 end
 
@@ -504,16 +723,16 @@ local function comment_at(open, file, aim)
 	return talk.comment(open, file.path, aim.line, aim.side, aim.start, aim.start and aim.side or nil, aim.index)
 end
 
--- Puts the caret on the line the document has at `index`, and shows it. The asks of the editor.
-local function caret_to(built, index)
+-- Puts the caret of the editor `name` on the line the document has at `index`, and shows it. The asks of the editor.
+local function caret_to(name, built, index)
 	local at = built.starts[index]
-	local version = b.layout.editor_version(EDITOR)
+	local version = b.layout.editor_version(name)
 	if at == nil or version == nil then
 		return nil
 	end
 	return {
 		editor = {
-			[EDITOR] = {
+			[name] = {
 				{ select = { { anchor = at, head = at } }, version = version, main = 1 },
 				{ reveal = at, version = version, align = "center" },
 			},
@@ -521,72 +740,113 @@ local function caret_to(built, index)
 	}
 end
 
--- The caret to where the diff was asked to be opened at: a line of the new file, or of the old.
-local function place_caret(built)
+-- The caret to where the diff was asked to be opened at: a line of the new file, or of the old. It is put in the
+-- editor of the side the line is of (the one column has it all).
+local function place_caret(one)
 	local place = D.place
-	D.place = nil
 	if place == nil then
 		return nil
 	end
-	local index = (place.side == "left" and built.by_old or built.by_new)[place.line]
-	return index ~= nil and caret_to(built, index) or nil
+	local want = place.side == "left" and "left" or "right"
+	if one.which ~= "both" and one.which ~= want then
+		return nil
+	end
+	D.place = nil
+	local index = (place.side == "left" and one.built.by_old or one.built.by_new)[place.line]
+	return index ~= nil and caret_to(one.name, one.built, index) or nil
 end
 
--- An event of the editor: the language's colours are made against it first.
+-- An event of an editor: the language's colours are made against it first.
 function diff.event(event)
-	if event.editor ~= EDITOR then
+	local name = event.editor
+	if not diff.owns(name) then
 		return nil
 	end
 	if event.type == "viewport" then
-		D.viewport = event
+		D.viewports[name] = event
 	end
-	if D.syntax ~= nil then
-		D.syntax:handle(event)
+	local syntax = D.syntaxes[name]
+	if syntax ~= nil then
+		syntax:handle(event)
 	end
 	local kind = event.type
 	if kind == "editor_ready" then
 		if D.open ~= nil then
-			return load_current()
+			return load_editor(name)
 		end
 	elseif kind == "edit" and event.origin == "load" then
-		local _, _, entry = current()
-		if entry ~= nil and entry.built ~= nil then
-			D.ready = true
+		local _, file, entry = current()
+		local one = item_named(file, entry, name)
+		if one ~= nil then
+			D.ready[name] = true
 			talk.forget()
 			return b.merge(
-				{ redraw = true, editor = { [EDITOR] = { decorations(entry.built, event.version) } } },
-				place_caret(entry.built)
+				{ redraw = true, editor = { [name] = { decorations(one.built, event.version) } } },
+				place_caret(one)
 			)
 		end
 	elseif kind == "selection" then
 		local range = event.ranges ~= nil and event.ranges[event.main or 1] or nil
 		if range ~= nil then
-			D.selection = { anchor = range.anchor, head = range.head }
+			D.selection = { anchor = range.anchor, head = range.head, editor = name }
+			D.active = name
 		end
 	elseif kind == "gutter" and event.column == PLUS and event.kind == "press" then
 		local open, file, entry = current()
-		if open == nil or entry == nil or entry.built == nil then
+		local one = item_named(file, entry, name)
+		if open == nil or one == nil then
 			return nil
 		end
 		local line = event.line
 		local aim = nil
 		local selection = D.selection
-		if selection ~= nil and selection.anchor ~= selection.head then
+		if selection ~= nil and selection.editor == name and selection.anchor ~= selection.head then
 			-- (A press on a line of the lines selected is a comment on all of them.)
-			local low, high = math.min(selection.anchor, selection.head), math.max(selection.anchor, selection.head)
-			local from, to = line_at(low), line_at(high)
-			if to > from and b.layout.line_start(EDITOR, to) == high then
-				to -= 1
-			end
+			local from, to = lines_of(one, selection)
 			if line >= from and line <= to then
-				aim = aim_of(entry.built, line, from, to)
+				aim = aim_of(one.built, line, from, to, side_of(one))
 			end
 		end
-		aim = aim or aim_of(entry.built, line, line, line)
+		aim = aim or aim_of(one.built, line, line, line, side_of(one))
 		if aim == nil then
 			return true
 		end
 		return comment_at(open, file, aim)
+	end
+	return nil
+end
+
+-- The two sides were scrolled (`scrolled`): the one that was not is sent to the place of the other, down and up
+-- only (what is across is each side's own). A place a side was sent to is its echo and tells nothing; any
+-- other is the person's, and leads.
+function diff.scrolled(event)
+	if not (D.mounted[LEFT] and D.mounted[RIGHT]) then
+		return nil
+	end
+	for _, box in event.boxes or {} do
+		if box.id == LEFT or box.id == RIGHT then
+			local other = box.id == LEFT and RIGHT or LEFT
+			D.at[box.id] = { x = box.x, y = box.y }
+			local mine, echo = D.asked[box.id], false
+			for index, place in mine do
+				if math.abs(place - box.y) < 0.5 then
+					for _ = 1, index do
+						table.remove(mine, 1)
+					end
+					echo = true
+					break
+				end
+			end
+			local there = D.at[other]
+			if not echo and (there == nil or math.abs(there.y - box.y) >= 0.5) then
+				local theirs = D.asked[other]
+				theirs[#theirs + 1] = box.y
+				if #theirs > 32 then
+					table.remove(theirs, 1)
+				end
+				b.layout.scroll_to(other, { y = box.y })
+			end
+		end
 	end
 	return nil
 end
@@ -600,11 +860,8 @@ end
 
 -- Enter: a comment on the line the caret is on, or on the lines selected.
 function diff.comment()
-	local open, file, entry = current()
-	if open == nil or entry == nil or entry.built == nil then
-		return true
-	end
-	local aim = aim_at_caret(entry.built)
+	local open, file = current()
+	local aim = open ~= nil and aim_at_caret() or nil
 	if aim == nil then
 		return true
 	end
@@ -612,7 +869,7 @@ function diff.comment()
 end
 
 -- ⇧C: the keyboard goes to the next conversation (the one after the one it is in, round to the first), which is
--- framed, and the code is scrolled to it.
+-- framed, and the code is scrolled to it (in the side its line is of, where there are two).
 function diff.next_talk()
 	local ctx = context()
 	if ctx == nil then
@@ -622,7 +879,14 @@ function diff.next_talk()
 	if thread == nil then
 		return true
 	end
-	return b.merge(u:focus(nil), caret_to(ctx.built, index) or true)
+	if #ctx.items == 2 then
+		local left = thread.side == "left"
+		local one = left and ctx.items[1] or ctx.items[2]
+		local doc = split_of(ctx.entry).doc_of_row[left and "left" or "right"][index]
+		D.active = one.name
+		return b.merge(u:focus(nil), doc ~= nil and caret_to(one.name, one.built, doc) or true)
+	end
+	return b.merge(u:focus(nil), caret_to(EDITOR, ctx.built, index) or true)
 end
 
 -- Esc in a framed conversation: the keyboard is the code's again.
@@ -683,11 +947,11 @@ end
 
 -- V: to the form of the review, which is the panel's. The file and the line are kept: its Cancel comes back.
 function diff.review()
-	local open, file, entry = current()
+	local open = current()
 	if open == nil or act.review_form == nil then
 		return true
 	end
-	local line = entry ~= nil and entry.built ~= nil and caret_line(entry.built) or nil
+	local line = caret_line()
 	D.parked = { id = open.id, index = open.index, line = line }
 	local reply = diff.close()
 	return b.merge(reply, act.review_form())
@@ -720,11 +984,83 @@ act.diff_forget_parked = diff.forget_parked
 
 -- Whether the keyboard is the code's (the editor has it).
 function diff.coding()
-	return D.open ~= nil and u:keyboard() == EDITOR
+	return D.open ~= nil and D.mounted[u:keyboard()] == true
 end
 
 function diff.typing()
 	return talk.typing()
+end
+
+-- Whether the file is shown in two sides.
+function diff.two()
+	local _, file, entry = current()
+	return D.open ~= nil and #layout_of(file, entry) == 2
+end
+
+-- Whether the choice between one column and two sides can be made for the file that is open.
+function diff.switchable()
+	local open, file, entry = current()
+	return open ~= nil and entry ~= nil and entry.state == "ready" and one_side_why(file, entry) == nil
+end
+
+-- Whether the file is shown in two sides: what the key says it does (one column), or the other.
+function diff.two_words()
+	return diff.two() and "one column" or "two sides"
+end
+
+-- H and L: the keyboard goes to the side before the change, or after it, to the line the caret is on
+-- there (or the last one before it, where that side has a gap).
+function diff.to_side(which)
+	local ctx = context()
+	if ctx == nil or #ctx.items ~= 2 then
+		return true
+	end
+	local split = split_of(ctx.entry)
+	local from = D.active == LEFT and "left" or "right"
+	local target = which == "left" and ctx.items[1] or ctx.items[2]
+	if from == which and D.active == target.name then
+		return true
+	end
+	local one = selected_item()
+	local row = one ~= nil and split.row_of_doc[from][line_at(one.name, D.selection.head)] or nil
+	local doc = nil
+	if row ~= nil then
+		for k = row, 1, -1 do
+			doc = split.doc_of_row[which][k]
+			if doc ~= nil then
+				break
+			end
+		end
+	end
+	D.active = target.name
+	return b.merge(u:focus(u:field(target.name)), doc ~= nil and caret_to(target.name, target.built, doc) or true)
+end
+
+-- The diff is shown in `which` (`unified` or `split`) from now on, in every pull request: it is kept. The line
+-- the caret is on is kept.
+local function set_mode(which)
+	if D.open == nil or mode() == which then
+		return true
+	end
+	local line = caret_line()
+	D.mode = which
+	D.place = line ~= nil and { side = "right", line = line } or nil
+	D.selection, D.active = nil, nil
+	D.ready = {}
+	end_syntaxes()
+	talk.forget()
+	kit.call("remember_diff", { diff = which }, function()
+		return true
+	end)
+	return b.merge({ redraw = true }, u:focus(nil))
+end
+
+-- S: the other of the two.
+function diff.toggle()
+	if not diff.switchable() then
+		return true
+	end
+	return set_mode(mode() == "split" and "unified" or "split")
 end
 
 function diff.talking()
@@ -748,7 +1084,7 @@ end
 -- --- What it looks like ---------------------------------------------------------------------------
 
 function diff.begin()
-	D.mounted = false
+	D.mounted = {}
 end
 
 local function centered(child)
@@ -780,7 +1116,58 @@ local function waiting()
 end
 
 -- The row at the top, the pull request's: back, which pull request, the comments that wait, GitHub.
-local function top(open)
+-- Unified | Split: how the diff is shown. The part that cannot be is dim and says why; both stand where they
+-- stand whatever the file.
+local function view_switch(file, entry)
+	local t = u.theme
+	local why = one_side_why(file, entry)
+	local two = mode() == "split" and why == nil
+	local tips = {
+		unified = "One column: what was taken away over what was added",
+		split = "Two sides: the file before at the left, after at the right",
+	}
+	local row = b.div()
+		:row()
+		:items_center()
+		:gap(2)
+		:p(3)
+		:no_shrink()
+		:rounded(t.radius.control + 2)
+		:border(1, t.line)
+		:role("radiogroup")
+		:label("How the diff is shown")
+		:id("diff-view")
+	for _, each in { { "unified", "Unified" }, { "split", "Split" } } do
+		local id = "diff-view:" .. each[1]
+		local may = each[1] == "unified" or why == nil
+		local on = (each[1] == "split") == two
+		if may then
+			kit.buttons[id] = true
+		end
+		local over = may and u:hovered(id)
+		local part = b.div()
+			:row()
+			:items_center()
+			:justify_center()
+			:h(t.size.control - 8)
+			:px(10)
+			:rounded(t.radius.control)
+			:no_shrink()
+			:role("radio")
+			:label(each[2])
+			:bg(on and t.control_press or over and t.control_hover or nil)
+			:child(b.text(each[2]):weight(on and 700 or 500):color(on and t.ink or "dim"))
+		if may then
+			part:press(id):tip(tips[each[1]])
+		else
+			part:opacity(0.45):tip(why)
+		end
+		row:child(part)
+	end
+	return row
+end
+
+local function top(open, file, entry)
 	local box = b.div():col():no_shrink():pt(SIZE.head_top):px(SIZE.pad):pb(12)
 	local row = b.div():row():items_center():gap(12):no_shrink()
 	row:child(kit.button("diff-back", "Back", { suffix = commands.label("diff_close"), tip = "Back to the pull request" }))
@@ -789,6 +1176,7 @@ local function top(open)
 	what:child(b.text(open.title or ""):text_size(SIZE.small):truncate():min_w(0))
 	row:child(what)
 	row:child(waiting())
+	row:child(view_switch(file, entry))
 	row:child(kit.button("diff-github", "Open on GitHub", {
 		suffix = commands.label("link"),
 		tip = "Open the files of the pull request in your browser",
@@ -973,6 +1361,111 @@ local function editor_options()
 	})
 end
 
+-- --- The two sides: gaps, and what stands under a line -------------------------------------------------
+
+-- The ground of a gap, and of the empty box that stands where the other side has a box under a line.
+local function gap_ground()
+	return b.alpha("foreground", 0.025)
+end
+
+-- Lines across a box: what says that a gap is no lines at all.
+local function hatch(width, height)
+	local path = b.path()
+	local at = -height
+	while at < width do
+		path:move_to(at, height)
+		path:line_to(at + height, 0)
+		at += HATCH_STEP
+	end
+	path:stroke(1, b.alpha("foreground", 0.09))
+	return b.canvas({ path }):size(width, height)
+end
+
+-- How tall an item of the zones of a side is: the rows of a gap, as tall as a row of the editor is, or the
+-- box that is under a line (its own, or the other side's: an empty one as tall).
+local function item_height(item)
+	if item.kind == "gap" then
+		return item.rows * (D.row or 21)
+	end
+	return item.zone.height
+end
+
+-- What stands in the zones of the side `which`, in the order of the rows: a gap where it has no line (cut in
+-- pieces where it is long), and under a line the boxes of the conversations and the field of a comment, the
+-- other side's as an empty box that is as tall, so that the lines go on at the same height.
+local function side_items(split, which, zones)
+	local items = {}
+	local by_row = {}
+	for _, zone in zones do
+		local list = by_row[zone.index]
+		if list == nil then
+			list = {}
+			by_row[zone.index] = list
+		end
+		list[#list + 1] = zone
+	end
+	local docs = split.doc_of_row[which]
+	local anchor, gap = nil, 0
+	local function flush()
+		while gap > 0 do
+			local take = math.min(gap, GAP_ROWS)
+			gap -= take
+			items[#items + 1] = { kind = "gap", name = string.format("gap:%s:%d", which, #items + 1), anchor = anchor, rows = take }
+		end
+	end
+	for row = 1, split.rows do
+		if docs[row] ~= nil then
+			flush()
+			anchor = docs[row]
+		else
+			gap += 1
+		end
+		for _, zone in by_row[row] or {} do
+			flush()
+			local own = (zone.side or "right") == which
+			items[#items + 1] = { kind = own and "zone" or "mirror", name = own and zone.name or "mirror:" .. zone.name, anchor = anchor, zone = zone }
+		end
+	end
+	flush()
+	return items
+end
+
+-- The element of an item, `width` points wide for what is hatched.
+local function item_element(item, indent, width)
+	if item.kind == "zone" then
+		return talk.element(item.zone, indent)
+	end
+	local zone = b.div():id(item.name .. "/e"):zone(item.name):h(item_height(item)):bg(gap_ground())
+	if item.kind == "gap" then
+		zone:child(hatch(width, item_height(item)):absolute():inset(0, nil, nil, 0))
+	end
+	return zone
+end
+
+-- What the editor of the two sides is told of its zones: where each is, and how tall.
+local function zone_decorations(one)
+	local out = {}
+	for _, item in D.items[one.which] do
+		local at = item.anchor ~= nil and one.built.starts[item.anchor] or nil
+		if at ~= nil then
+			out[#out + 1] = { from = at, to = at, zone = item.name, height = item_height(item) }
+		end
+	end
+	return out
+end
+
+-- How tall a row of the editor `name` is, as the box of its first character says (nil where that is not in
+-- view).
+local function measured_row(name)
+	local ok, box = pcall(function()
+		return b.layout.bounds(b.range_of(name, ROW))
+	end)
+	if ok and box ~= nil and box.h ~= nil and box.h > 0 then
+		return box.h
+	end
+	return nil
+end
+
 local function body(open, file, entry)
 	if entry == nil or entry.state == "loading" then
 		local spin = b.div():row():items_center():gap(10):child(kit.spinner(16, "dim")):child(words("Reading the diff"))
@@ -988,26 +1481,53 @@ local function body(open, file, entry)
 	elseif entry.built == nil then
 		return centered(words("There are no lines to show: the file only moved or has no changes"))
 	end
-	D.mounted = true
-	local editor = b.editor(EDITOR, editor_options()):grow(1):min_h(0):family("terminal"):bg("background"):focused(true)
+	local items = layout_of(file, entry)
+	local split = #items == 2 and split_of(entry) or nil
 	-- What stands under the lines: the conversations and the field of a comment, each in the zone the editor keeps
-	-- open after its line.
+	-- open after its line (by row where there are two sides).
 	talk.begin()
-	local zones = talk.zones({ detail = detail_now(), path = file.path, built = entry.built })
+	local zones = talk.zones({ detail = detail_now(), path = file.path, built = split ~= nil and split.map or entry.built })
 	D.zones = zones
 	talk.drawn(zones)
-	local indent = BAR_WIDTH + PLUS_WIDTH + entry.built.chars * CHAR
-	for _, zone in zones do
-		editor:child(talk.element(zone, indent))
+	local indent = BAR_WIDTH + PLUS_WIDTH + items[1].built.chars * CHAR
+	local out
+	if split == nil then
+		D.mounted[EDITOR] = true
+		local editor = b.editor(EDITOR, editor_options()):grow(1):min_h(0):family("terminal"):bg("background"):focused(true)
+		for _, zone in zones do
+			editor:child(talk.element(zone, indent))
+		end
+		out = editor
+	else
+		out = b.div():row():grow(1):min_h(0):min_w(0)
+		local wide = math.floor((S.width - (S.width >= SIZE.beside and SIZE.files or 0) - 1) / 2)
+		for place, one in items do
+			D.mounted[one.name] = true
+			local editor = b.editor(one.name, editor_options()):w(0):grow(1):min_w(0):min_h(0):family("terminal"):bg("background")
+			if one.which == "right" then
+				editor:focused(true)
+			end
+			local list = side_items(split, one.which, zones)
+			D.items[one.which] = list
+			for _, item in list do
+				if item.anchor ~= nil then
+					editor:child(item_element(item, indent, math.max(wide - 24, 100)))
+				end
+			end
+			out:child(editor)
+			if place == 1 then
+				out:child(b.div():w(1):no_shrink():bg(b.alpha("foreground", 0.16)))
+			end
+		end
 	end
 	talk.finish()
-	return editor
+	return out
 end
 
 function diff.view()
 	local open, file, entry = current()
 	local root = b.div():grow(1):col():min_h(0):min_w(0)
-	root:child(top(open))
+	root:child(top(open, file, entry))
 	root:child(rule())
 	local row = b.div():row():grow(1):min_h(0):min_w(0)
 	if S.width >= SIZE.beside then
@@ -1022,30 +1542,58 @@ function diff.view()
 	return root
 end
 
--- The page was laid out: what each box under a line measures is the height of its zone, and the editor is told
--- where they are and how tall. Whether anything changed.
+-- The page was laid out: what each box under a line measures is the height of its zone, and the editors are told
+-- where the zones are and how tall. Whether anything changed.
 function diff.settle()
-	local open, _, entry = current()
-	if open == nil or not D.mounted or not D.ready or entry == nil or entry.built == nil then
+	local open, file, entry = current()
+	if open == nil or entry == nil or entry.built == nil then
 		return false
 	end
-	return talk.settle(function()
+	local items = layout_of(file, entry)
+	if #items == 0 then
+		return false
+	end
+	for _, one in items do
+		if not D.mounted[one.name] or not D.ready[one.name] then
+			return false
+		end
+	end
+	local two = #items == 2
+	local moved = false
+	if two then
+		-- (The gaps are as many rows as they are, and a row is as tall as the editor says: they are told again
+		-- when that is another.)
+		local row = measured_row(RIGHT)
+		if row ~= nil and (D.row == nil or math.abs(D.row - row) >= 0.01) then
+			D.row = row
+			moved = true
+		end
+		if D.row ~= D.row_sent then
+			D.row_sent = D.row
+			talk.forget()
+			moved = true
+		end
+	end
+	local told = talk.settle(function()
 		b.time.after(0, function()
-			local _, _, now = current()
-			local version = b.layout.editor_version(EDITOR)
-			if now ~= entry or not D.ready or version == nil then
+			local _, now_file, now = current()
+			if now ~= entry then
 				return nil
 			end
-			local layer = {
-				decorate = "zones",
-				version = version,
-				from = 1,
-				to = #entry.built.text + 1,
-				decorations = talk.decorations(D.zones, entry.built.starts),
-			}
-			return kit.take({ redraw = true, editor = { [EDITOR] = { layer } } })
+			local asks = {}
+			local now_items = layout_of(now_file, now)
+			for _, one in now_items do
+				local version = b.layout.editor_version(one.name)
+				if version == nil or not D.ready[one.name] then
+					return nil
+				end
+				local list = #now_items == 2 and zone_decorations(one) or talk.decorations(D.zones, one.built.starts)
+				asks[one.name] = { { decorate = "zones", version = version, from = 1, to = #one.built.text + 1, decorations = list } }
+			end
+			return kit.take({ redraw = true, editor = asks })
 		end)
 	end)
+	return told or moved
 end
 
 -- What a press of the page's own buttons does here. Nil where it is not one of these.
@@ -1063,6 +1611,10 @@ function diff.press(id)
 		return diff.refresh()
 	elseif id == "diff-viewed" then
 		return diff.viewed()
+	elseif id == "diff-view:unified" then
+		return set_mode("unified")
+	elseif id == "diff-view:split" then
+		return set_mode("split")
 	end
 	local file = string.match(id, "^column:(%d+)$")
 	if file ~= nil then

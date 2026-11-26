@@ -228,8 +228,8 @@ const PRESSABLES: &[(&str, usize, &str)] = &[
     ),
     (
         "parts/diff.lua",
-        1,
-        "a file of the column: Previous file and Next file (P, N)",
+        2,
+        "a file of the column: Previous file and Next file (P, N); the view, Unified or Split (S)",
     ),
     (
         "parts/talk.lua",

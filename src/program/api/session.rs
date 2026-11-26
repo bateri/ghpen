@@ -1,4 +1,4 @@
-//! The calls about the session: `boot`, `view`, `refresh`, `sign_in`, `remember_list` and
+//! The calls about the session: `boot`, `view`, `refresh`, `sign_in`, `remember_list`, `remember_diff` and
 //! `panel_width`.
 
 use std::collections::HashMap;
@@ -36,6 +36,8 @@ struct Boot {
     panel: Option<u32>,
     /// The list the person last looked at.
     list: Option<String>,
+    /// How the diff of a file was last shown: `unified` or `split`; `null` until it was chosen.
+    diff: Option<String>,
     /// What the last agent was started with, for the form of Work on.
     work: WorkPrefs,
     /// What the last issue was made with, for the form of a new one.
@@ -74,6 +76,7 @@ fn boot(session: &Session, _: Nothing) -> Result<Boot, Failure> {
         no_pane: session.setup().no_pane(),
         panel: kept.panel,
         list: kept.list,
+        diff: kept.diff,
         work: WorkPrefs {
             agent: kept.agent,
             folder: kept.folder,
@@ -229,11 +232,32 @@ fn remember_list(session: &Session, params: RememberList) -> Result<Done, Failur
     Ok(Done {})
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RememberDiff {
+    diff: String,
+}
+
+/// Keeps how the diff of a file is shown, for the next `boot`.
+fn remember_diff(session: &Session, params: RememberDiff) -> Result<Done, Failure> {
+    if !matches!(params.diff.as_str(), "unified" | "split") {
+        return Err(Failure::BadParams(format!(
+            "diff is {:?}: unified or split",
+            params.diff
+        )));
+    }
+    if let Some(state) = session.paths.state.as_deref() {
+        let _ = prefs::update(state, |kept| kept.diff = Some(params.diff));
+    }
+    Ok(Done {})
+}
+
 pub fn calls(options: Options, session: &Arc<Session>) -> Options {
     let options = call(options, session, "boot", boot);
     let options = call(options, session, "view", view);
     let options = call(options, session, "refresh", refresh);
     let options = call(options, session, "sign_in", sign_in);
     let options = call(options, session, "remember_list", remember_list);
+    let options = call(options, session, "remember_diff", remember_diff);
     call(options, session, "panel_width", panel_width)
 }

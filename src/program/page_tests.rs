@@ -2249,6 +2249,273 @@ fn shift_down_selects_lines_of_the_read_only_diff_and_enter_comments_on_them() {
     .unwrap_or_else(|why| panic!("the keyboard: {why:?}; {:?}", page.focus()));
 }
 
+/// Opens the diff of limits.rs in two sides (the key S), at the width of a wide pane.
+fn open_two_sides() -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_limits();
+    page.press("s").expect("s");
+    wait_two_sides(&mut page);
+    (gh, session, page)
+}
+
+fn wait_two_sides(page: &mut Page) {
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff-left")
+            .is_some_and(|text| text.contains("config::LIMIT"))
+            && page
+                .editor_text("diff-right")
+                .is_some_and(|text| text.contains("plans::Plan"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("two sides: {why:?}; {}", said(page)));
+    page.advance(0.8).expect("the zones settle");
+}
+
+/// The top of a box, or none.
+fn top_of(page: &Page, name: &str) -> Option<f32> {
+    page.bounds(name).map(|at| at.y)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn two_sides_have_the_lines_before_at_the_left_and_after_at_the_right_at_the_same_height() {
+    let (_gh, _session, mut page) = open_two_sides();
+    let left = page.editor_text("diff-left").expect("the left");
+    let right = page.editor_text("diff-right").expect("the right");
+    assert!(page.editor_text("diff").is_none());
+    // What was taken away is at the left only, what was added at the right only, what did not change at both.
+    assert!(
+        left.contains("config::LIMIT") && !right.contains("config::LIMIT"),
+        "{left}\n{right}"
+    );
+    assert!(
+        right.contains("store::Store") && !left.contains("store::Store"),
+        "{left}\n{right}"
+    );
+    assert!(left.contains("pub struct Limiter") && right.contains("pub struct Limiter"));
+    // The conversation of the new line 3 (resolved) stands under it at the right, and an empty box as tall stands
+    // at the left.
+    let (real, mirror) = (
+        top_of(&page, "talk-PRRT_231_c/e"),
+        top_of(&page, "mirror:talk-PRRT_231_c/e"),
+    );
+    assert!(real.is_some(), "{}", said(&page));
+    assert!(mirror.is_some());
+    assert_eq!(real, mirror);
+    assert_eq!(
+        page.bounds("talk-PRRT_231_c/e").map(|at| at.h),
+        page.bounds("mirror:talk-PRRT_231_c/e").map(|at| at.h)
+    );
+    // Far down, after the gaps of the changes before it, the conversation of the open one is still at the height of
+    // its empty box: the two sides were scrolled to the same place, and the rows are the same height.
+    page.press("shift+c").expect("shift and c");
+    page.press("shift+c").expect("shift and c");
+    page.advance(1.0).expect("the scroll");
+    let (real, mirror) = (
+        top_of(&page, "talk-PRRT_231_a/e"),
+        top_of(&page, "mirror:talk-PRRT_231_a/e"),
+    );
+    assert!(
+        real.is_some() && mirror.is_some(),
+        "{real:?} {mirror:?}; {}",
+        said(&page)
+    );
+    assert!(
+        (real.unwrap() - mirror.unwrap()).abs() < 0.6,
+        "{real:?} {mirror:?}"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_two_sides_are_scrolled_together() {
+    let (_gh, _session, mut page) = open_two_sides();
+    page.press("shift+c").expect("shift and c");
+    page.press("shift+c").expect("shift and c");
+    page.advance(1.0).expect("the scroll");
+    // Down a page by the key (in the editor that has the keyboard): the other goes with it.
+    page.press("space").expect("space");
+    page.advance(1.0).expect("the scroll");
+    let (real, mirror) = (
+        top_of(&page, "talk-PRRT_231_a/e"),
+        top_of(&page, "mirror:talk-PRRT_231_a/e"),
+    );
+    if let (Some(real), Some(mirror)) = (real, mirror) {
+        assert!((real - mirror).abs() < 0.6, "{real} {mirror}");
+    }
+    // Back up to the top by the keys: a conversation of the top is at the same height on both.
+    page.press("shift+c").expect("shift and c");
+    page.advance(1.0).expect("the scroll");
+    let (real, mirror) = (
+        top_of(&page, "talk-PRRT_231_c/e"),
+        top_of(&page, "mirror:talk-PRRT_231_c/e"),
+    );
+    assert!(real.is_some() && mirror.is_some(), "{real:?} {mirror:?}");
+    assert!(
+        (real.unwrap() - mirror.unwrap()).abs() < 0.6,
+        "{real:?} {mirror:?}"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_choice_is_kept_for_every_pull_request_and_is_dim_where_there_is_no_room_or_one_side() {
+    let gh = Canned::new(Mode::Fine);
+    let state = tempfile::tempdir().expect("a folder");
+    let session = session_keeping(&gh, true, &Panes::new(), Some(state.path()));
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    gh.waiting("PRR_231_pending", 1);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 1);
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("the zones settle");
+    assert!(pressable(&page, "diff-view:split"));
+    assert!(pressable(&page, "diff-view:unified"));
+    let places = |page: &Page| {
+        [
+            "diff-back",
+            "diff-pending",
+            "diff-view",
+            "diff-github",
+            "diff-viewed",
+            "diff-next",
+            "diff-files",
+        ]
+        .map(|name| page.bounds(name).map(|r| (r.x, r.y, r.w, r.h)))
+    };
+    let one_column = places(&page);
+    // The pointer: the choice is made, kept by the program, and nothing at the top or in the file's row moves.
+    page.click("diff-view:split").expect("Split");
+    wait_two_sides(&mut page);
+    assert_eq!(places(&page), one_column);
+    let state = session.paths.state.clone().expect("a state directory");
+    assert_eq!(
+        crate::state::prefs::load(&state).diff.as_deref(),
+        Some("split")
+    );
+    // A file that is new has one side: the choice is dim and says why; the choice itself is kept.
+    page.press("n").expect("n");
+    page.press("n").expect("n");
+    page.wait_for(WITHIN, |page| {
+        page.says("New file")
+            && page
+                .editor_text("diff")
+                .is_some_and(|text| text.contains("pub"))
+    })
+    .unwrap_or_else(|why| panic!("the new file: {why:?}; {}", said(&page)));
+    assert!(page.editor_text("diff-left").is_none());
+    assert!(!pressable(&page, "diff-view:split"));
+    assert!(pressable(&page, "diff-view:unified"));
+    assert!(said(&page).contains("Split"));
+    // The key does nothing where it is dim.
+    page.press("s").expect("s");
+    page.advance(0.3).expect("a moment");
+    assert!(page.editor_text("diff-left").is_none());
+    assert_eq!(
+        crate::state::prefs::load(&state).diff.as_deref(),
+        Some("split")
+    );
+    // Back to the file of two sides, and the key makes it one column again, kept.
+    page.press("p").expect("p");
+    page.press("p").expect("p");
+    wait_two_sides(&mut page);
+    page.press("s").expect("s");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("config::LIMIT"))
+    })
+    .unwrap_or_else(|why| panic!("one column: {why:?}; {}", said(&page)));
+    assert_eq!(
+        crate::state::prefs::load(&state).diff.as_deref(),
+        Some("unified")
+    );
+    assert!(page.editor_text("diff-left").is_none());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_diff_opens_in_two_sides_where_the_person_kept_them() {
+    let gh = Canned::new(Mode::Fine);
+    let state = tempfile::tempdir().expect("a folder");
+    std::fs::write(state.path().join("prefs.json"), r#"{"diff":"split"}"#).expect("kept");
+    let session = session_keeping(&gh, true, &Panes::new(), Some(state.path()));
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    gh.waiting("PRR_231_pending", 1);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 1);
+    wait_two_sides(&mut page);
+    assert!(page.editor_text("diff").is_none());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pane_with_no_room_for_two_sides_has_one_column_and_the_choice_dim() {
+    let (_gh, _session, mut page) = open_lists(PANE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.press("d").expect("d");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|t| t.contains("pub struct Limiter"))
+    })
+    .expect("the diff");
+    assert!(!pressable(&page, "diff-view:split"));
+    assert!(pressable(&page, "diff-view:unified"));
+    page.press("s").expect("s");
+    page.advance(0.3).expect("a moment");
+    assert!(page.editor_text("diff-left").is_none());
+    assert!(page.editor_text("diff").is_some());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_at_the_left_is_on_the_line_that_was_and_the_keys_go_from_side_to_side() {
+    let (gh, _session, mut page) = open_two_sides();
+    // H: the keyboard goes to the left; the caret is put on the line it is on at the right.
+    page.press("h").expect("h");
+    page.advance(0.3).expect("a moment");
+    assert!(matches!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(_)
+    ));
+    let text = page.editor_text("diff-left").expect("the left");
+    let at = text
+        .find("if self.count(key) > LIMIT {")
+        .expect("a line taken away");
+    page.select("diff-left", at, at).expect("the caret");
+    page.advance(0.2).expect("a moment");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 36"))
+        .unwrap_or_else(|why| panic!("the field of the old line: {why:?}; {}", said(&page)));
+    page.type_text("Keep the old check").expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddThread") == 1)
+        .unwrap_or_else(|why| panic!("the comment: {why:?}; {}", said(&page)));
+    let sent = sent_variables(&gh, "AddThread", 0);
+    assert_eq!(
+        (sent["side"].as_str(), sent["line"].as_u64()),
+        (Some("LEFT"), Some(36))
+    );
+    assert!(sent["startLine"].is_null(), "{sent}");
+    // The keyboard is the code's again (the side it came from), and L goes to the right.
+    page.wait_for(WITHIN, |page| !page.says("Comment on line 36"))
+        .expect("put away");
+    page.press("l").expect("l");
+    page.advance(0.3).expect("a moment");
+    assert!(matches!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(_)
+    ));
+    let text = page.editor_text("diff-right").expect("the right");
+    let at = text.find("let used = ").expect("a line added");
+    page.select("diff-right", at, at).expect("the caret");
+    page.advance(0.2).expect("a moment");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 39"))
+        .unwrap_or_else(|why| panic!("the field of the new line: {why:?}; {}", said(&page)));
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn a_comment_is_put_away_with_escape_and_its_words_are_kept_for_its_place() {
@@ -2464,6 +2731,34 @@ fn a_comment_that_waits_is_taken_out_after_asking_and_only_the_persons_own_has_t
     );
 }
 
+/// How many words of the page are the key that sends.
+fn sending_keys(page: &Page) -> usize {
+    page.words()
+        .iter()
+        .filter(|word| word.ends_with("Enter") && word.contains('⌘'))
+        .count()
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_key_that_sends_is_written_once_on_the_page_where_the_keyboard_is() {
+    let (_gh, _session, mut page) = open_limits();
+    // Nothing is framed, nothing is typed: no button writes the key.
+    assert_eq!(sending_keys(&page), 0, "{:?}", page.words());
+    // The conversation framed: its Reply writes it (the one only).
+    page.press("shift+c").expect("shift and c");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(sending_keys(&page), 1, "{:?}", page.words());
+    // A comment on a line is begun: the button of its field writes it, and Reply does not.
+    page.press("escape").expect("escape");
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(&page)));
+    page.advance(0.3).expect("a moment");
+    assert_eq!(sending_keys(&page), 1, "{:?}", page.words());
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn a_file_is_marked_viewed_by_the_key_and_the_column_ticks_it() {
@@ -2541,6 +2836,7 @@ fn the_places_of_the_top_and_the_file_do_not_move_from_file_to_file_or_under_a_f
     let names = [
         "diff-back",
         "diff-pending",
+        "diff-view",
         "diff-github",
         "diff-viewed",
         "diff-previous",

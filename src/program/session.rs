@@ -656,14 +656,34 @@ impl Session {
         Ok(detail)
     }
 
-    /// Whether `comment` is one of the person's own that waits in their review, as the last look at a
-    /// pull request told.
+    /// Whether `comment` is one of the person's own that waits in their review in the pull request `pull`
+    /// (its node id), as the last look at that pull request told.
     #[must_use]
-    pub fn holds_pending_comment(&self, comment: &str) -> bool {
+    pub fn holds_pending_comment(&self, pull: &str, comment: &str) -> bool {
         self.state()
             .pending_comments
-            .values()
-            .any(|ids| ids.iter().any(|id| id == comment))
+            .get(pull)
+            .is_some_and(|ids| ids.iter().any(|id| id == comment))
+    }
+
+    /// What was told of the comments that wait in the review of the pull request `pull`, or of every pull
+    /// request, is let go: the review was sent or thrown away, and until the pull request is looked at
+    /// again none of them is told to wait.
+    pub fn forget_pending(&self, pull: Option<&str>) {
+        let mut state = self.state();
+        match pull {
+            Some(pull) => {
+                state.pending_comments.remove(pull);
+            }
+            None => state.pending_comments.clear(),
+        }
+    }
+
+    /// `comment` was taken out of the review that waits (or it may have been): it is no more told to wait.
+    pub fn took_pending(&self, comment: &str) {
+        for ids in self.state().pending_comments.values_mut() {
+            ids.retain(|id| id != comment);
+        }
     }
 
     /// The issue `number` of `repo` in full.
@@ -1764,6 +1784,44 @@ mod tests {
         ) -> std::io::Result<crate::work::runner::Ran> {
             Err(std::io::ErrorKind::NotFound.into())
         }
+    }
+
+    #[test]
+    fn a_comment_is_held_as_waiting_in_the_pull_request_it_was_told_in_until_the_review_is_gone() {
+        let session = Session::new(
+            Arc::new(Counting::default()) as Arc<dyn Gh>,
+            Paths { state: None },
+            Setup {
+                path: Vec::new(),
+                in_bateri: false,
+                folder: None,
+            },
+            Arc::new(NoRunner),
+            Duration::from_secs(3600),
+        );
+        session.state().pending_comments.insert(
+            "PR_one".to_owned(),
+            vec!["PRRC_a".to_owned(), "PRRC_b".to_owned()],
+        );
+        session
+            .state()
+            .pending_comments
+            .insert("PR_two".to_owned(), vec!["PRRC_c".to_owned()]);
+        assert!(session.holds_pending_comment("PR_one", "PRRC_a"));
+        // (A comment of one pull request is not one that waits in another.)
+        assert!(!session.holds_pending_comment("PR_two", "PRRC_a"));
+        assert!(!session.holds_pending_comment("PR_none", "PRRC_a"));
+        // Taken out, it is not told to wait again.
+        session.took_pending("PRRC_a");
+        assert!(!session.holds_pending_comment("PR_one", "PRRC_a"));
+        assert!(session.holds_pending_comment("PR_one", "PRRC_b"));
+        // The review of one is sent: its comments are not told to wait, the other's are.
+        session.forget_pending(Some("PR_one"));
+        assert!(!session.holds_pending_comment("PR_one", "PRRC_b"));
+        assert!(session.holds_pending_comment("PR_two", "PRRC_c"));
+        // A review thrown away: none of them is.
+        session.forget_pending(None);
+        assert!(!session.holds_pending_comment("PR_two", "PRRC_c"));
     }
 
     #[test]

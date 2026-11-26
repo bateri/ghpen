@@ -147,6 +147,16 @@ end
 
 -- --- What a box looks like ----------------------------------------------------------------------------
 
+-- Whether the key that sends is written on the button of `slot`: where the keyboard is in a field it is that
+-- field's, and where it is not, the framed conversation's (`framed`), so that the key shows once.
+local function sends_from(slot, framed)
+	local at = typing_slot()
+	if at ~= nil then
+		return at == slot
+	end
+	return framed
+end
+
 local function chip(text, color)
 	return b.div()
 		:row()
@@ -250,7 +260,8 @@ local function comment_head(comment, framed, thread)
 	if comment.pending and comment.mine then
 		row:child(kit.button("talk-delete:" .. comment.id, "Delete", {
 			small = true,
-			suffix = framed and commands.label("talk_delete") or nil,
+			-- (The key takes out the first of yours that waits: it is written on that one.)
+			suffix = framed and own_pending(thread) == comment and commands.label("talk_delete") or nil,
 			tip = "Take it out of your review (it asks first)",
 		}))
 	end
@@ -303,7 +314,7 @@ local function box_of(thread, framed, ctx)
 			local sending = T.sending[slot]
 			row:child(reply_box(thread))
 			row:child(kit.button("talk-reply:" .. thread.id, "Reply", {
-				suffix = commands.label("talk_send"),
+				suffix = sends_from(slot, framed) and commands.label("talk_send") or nil,
 				disabled = sending or trimmed(state_of(slot).value) == "",
 				busy = sending,
 				tip = "It waits in your review until you submit it",
@@ -379,7 +390,7 @@ local function field_box(field)
 	row:child(kit.button("talk-cancel", "Cancel", { suffix = commands.label("talk_cancel"), tip = "Put the words away" }))
 	row:child(kit.button("talk-send", "Add review comment", {
 		primary = true,
-		suffix = commands.label("talk_send"),
+		suffix = sends_from(field.slot, true) and commands.label("talk_send") or nil,
 		disabled = sending or trimmed(state_of(field.slot).value) == "",
 		busy = sending,
 		tip = "It waits in your review until you submit it",
@@ -429,6 +440,7 @@ function talk.zones(ctx)
 		add({
 			name = name,
 			index = entry.index,
+			side = thread.side == "left" and "left" or "right",
 			height = T.heights[name] or estimate(one and "line" or "box", thread),
 			build = function()
 				local framed = T.focus == thread.id
@@ -441,6 +453,7 @@ function talk.zones(ctx)
 		add({
 			name = name,
 			index = field_index,
+			side = field.side == "left" and "left" or "right",
 			height = T.heights[name] or estimate("field"),
 			build = function()
 				return field_box(field)
@@ -628,6 +641,7 @@ function talk.next(ctx)
 		end
 	end
 	local chosen = open[at % #open + 1]
+	T.want, T.tries = nil, 0
 	T.focus = chosen.thread.id
 	return chosen.thread, chosen.index
 end
@@ -635,6 +649,7 @@ end
 -- Gives the keyboard back to the code. The reply.
 function talk.leave(back)
 	T.focus = nil
+	T.want, T.tries = nil, 0
 	return back()
 end
 
@@ -652,8 +667,8 @@ local function gone_back(slot, back)
 	return true
 end
 
-local function failed(slot, err)
-	T.sending[slot] = nil
+-- What went wrong with `slot` is told under its box.
+local function problem(slot, err)
 	if err.code == "may-have-been-sent" then
 		T.problems[slot] = "It may have been sent. Look at the pull request before sending it again."
 	else
@@ -662,6 +677,12 @@ local function failed(slot, err)
 	kit.gather(feel.refused())
 	refreshed()
 	return true
+end
+
+-- The words of `slot` were not taken: they stay, and the slot is free to send again.
+local function failed(slot, err)
+	T.sending[slot] = nil
+	return problem(slot, err)
 end
 
 -- Sends the words of the field that has the keyboard: a comment on lines, or an answer. They stay where
@@ -735,9 +756,11 @@ function talk.resolve(thread)
 	kit.call("thread_resolve", { thread = thread.id, resolved = not thread.resolved }, function(_, err)
 		T.sending[thread.id] = nil
 		if err then
-			return failed(slot, err)
+			-- (Not `failed`: an answer on its way from the same box is still on its way.)
+			return problem(slot, err)
 		end
-		T.shown[thread.id] = not thread.resolved and nil or true
+		-- (The box stays as it is: the person was looking at it.)
+		T.shown[thread.id] = true
 		refreshed()
 		return true
 	end)
@@ -745,13 +768,17 @@ function talk.resolve(thread)
 end
 
 -- Asks, then takes the person's comment that waits out of the review.
-function talk.delete(comment)
+function talk.delete(comment, detail)
+	if detail == nil or detail.nodeId == nil then
+		return true
+	end
+	local pull = detail.nodeId
 	return finish.ask(
 		"Delete this comment?",
 		"It is taken out of your review, and cannot be brought back.",
 		"Delete",
 		function()
-			kit.call("pending_delete", { comment = comment }, function(_, err)
+			kit.call("pending_delete", { id = pull, comment = comment }, function(_, err)
 				if err then
 					kit.toast(err.message or err.code, "warn")
 					kit.gather(feel.refused())
@@ -780,7 +807,7 @@ function talk.press(id, ctx, info, back)
 		return nil
 	end
 	if verb == "delete" then
-		return talk.delete(rest)
+		return talk.delete(rest, ctx.detail)
 	elseif verb == "reply" then
 		return talk.send(info, ctx.detail, back, "reply:" .. rest)
 	elseif verb == "resolve" then
@@ -833,7 +860,7 @@ function talk.deleting(ctx)
 	if comment == nil then
 		return true
 	end
-	return talk.delete(comment.id)
+	return talk.delete(comment.id, ctx.detail)
 end
 
 -- Whether the framed conversation has a comment of the person's waiting in it.

@@ -84,6 +84,14 @@ end
 commands.when.diff_deletable = function()
 	return commands.when.diff_talking() and diff.deletable()
 end
+-- The choice between one column and two sides can be made, and no field has the keyboard.
+commands.when.diff_view = function()
+	return commands.when.diff_idle() and diff.switchable()
+end
+-- The file is in two sides and the keyboard is the code's.
+commands.when.diff_sides = function()
+	return commands.when.diff_coding() and diff.two()
+end
 -- The words of a comment are being written.
 commands.when.diff_field = function()
 	return commands.when.diffing() and diff.typing()
@@ -425,6 +433,12 @@ local function command(id)
 		return diff.viewed()
 	elseif id == "diff_review" then
 		return diff.review()
+	elseif id == "diff_view" then
+		return diff.toggle()
+	elseif id == "diff_left" then
+		return diff.to_side("left")
+	elseif id == "diff_right" then
+		return diff.to_side("right")
 	elseif id == "copy_id" then
 		local one = subject()
 		return one ~= nil and { copy = one.id } or true
@@ -958,8 +972,10 @@ local function handle(event)
 	end
 	-- What the editor of the diff tells: its language's colours are made against it, and the numbers and
 	-- the grounds of its lines are laid once its text is loaded.
-	if event.editor == diff.EDITOR then
+	if diff.owns(event.editor) then
 		reply = b.merge(reply, diff.event(event))
+	elseif kind == "scrolled" and S.screen == "diff" then
+		reply = b.merge(reply, diff.scrolled(event))
 	end
 	-- A link in the words of someone else, clicked.
 	if panel.is_open() and (kind == "press" or kind == "release") then

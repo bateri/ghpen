@@ -123,6 +123,9 @@ fn review(session: &Session, params: Review) -> Result<Done, Failure> {
             params.verdict
         )));
     };
+    // (The review is sent, or may be: what was told of the comments that wait in it is let go, so that none of them
+    // is taken out from here as if it still waited.)
+    session.forget_pending(Some(&params.id));
     if let Some(pending) = params.pending.as_deref() {
         return made(session.write(
             &Write::ReviewSubmit {
@@ -212,24 +215,29 @@ fn thread_reply(session: &Session, params: ThreadReply) -> Result<Done, Failure>
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PendingComment {
-    /// A comment's `id`, one that `pull` told as the person's own and waiting.
+    /// The node id of the pull request, as `pull` told it.
+    id: String,
+    /// A comment's `id`, one that `pull` told as the person's own and waiting in that pull request.
     comment: String,
 }
 
 fn pending_delete(session: &Session, params: PendingComment) -> Result<Done, Failure> {
     // (Only what the person's own pending review holds, as the program told it: what was sent, and what
     // is another's, is not taken out from here.)
-    if !session.holds_pending_comment(&params.comment) {
+    if !session.holds_pending_comment(&params.id, &params.comment) {
         return Err(Failure::BadParams(
             "comment is not one that waits in your review, as the pull request told it".to_owned(),
         ));
     }
-    made(session.write(
+    let done = made(session.write(
         &Write::PendingDelete {
             comment: &params.comment,
         },
         None,
-    ))
+    ));
+    // (Taken out, or it may have been: it is not taken out again from here.)
+    session.took_pending(&params.comment);
+    done
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,6 +248,8 @@ struct Discard {
 }
 
 fn review_discard(session: &Session, params: Discard) -> Result<Done, Failure> {
+    // (The review is thrown away, or may be: none of its comments is told to wait until the page looks again.)
+    session.forget_pending(None);
     made(session.write(
         &Write::ReviewDiscard {
             review: &params.review,

@@ -424,6 +424,10 @@ fn waits_only(thread: &Value) -> bool {
 /// that what is told is far below the most a message may be; a conversation none of whose comments fit
 /// is left out. And the ids of the person's own comments that wait in their review.
 fn code_threads_of(pull: &Value) -> (Vec<CodeThread>, Vec<String>) {
+    // What a conversation and a comment tell besides their words (the flags, the numbers, the keys), counted
+    // with what is longer: the ids, the path, the author and the time.
+    const THREAD_FIXED: usize = 256;
+    const COMMENT_FIXED: usize = 128;
     let side = |word: &str| if word == "LEFT" { "left" } else { "right" };
     let mut budget = TALK_BYTES_MOST;
     let mut out = Vec::new();
@@ -432,22 +436,37 @@ fn code_threads_of(pull: &Value) -> (Vec<CodeThread>, Vec<String>) {
         if text(thread, "subjectType") == "FILE" {
             continue;
         }
+        let head = THREAD_FIXED + text(thread, "id").len() + text(thread, "path").len();
+        // (The room the comments of this conversation have, once the conversation itself is told.)
+        let mut left = budget.saturating_sub(head);
+        let mut full = false;
         let mut comments = Vec::new();
         for comment in nodes(thread, "comments").take(TALK_COMMENTS_MOST) {
             let pending = text(comment, "state") == "PENDING";
             let mine = flag(comment, "viewerDidAuthor");
+            // (The person's own that wait are all told of, whatever is told of their words: they are what a
+            // comment may be taken out by.)
             if pending && mine {
                 own.push(text(comment, "id").to_owned());
             }
-            let (body, cut) = cut(text(comment, "body"), TALK_COMMENT_MOST);
-            let size = told(&body);
-            if size > budget {
-                break;
+            if full {
+                continue;
             }
-            budget -= size;
+            let (body, cut) = cut(text(comment, "body"), TALK_COMMENT_MOST);
+            let author = login(comment);
+            let size = told(&body)
+                + COMMENT_FIXED
+                + text(comment, "id").len()
+                + text(comment, "createdAt").len()
+                + author.len();
+            if size > left {
+                full = true;
+                continue;
+            }
+            left -= size;
             comments.push(TalkComment {
                 id: text(comment, "id").to_owned(),
-                author: login(comment),
+                author,
                 at: text(comment, "createdAt").to_owned(),
                 body,
                 cut,
@@ -458,6 +477,7 @@ fn code_threads_of(pull: &Value) -> (Vec<CodeThread>, Vec<String>) {
         if comments.is_empty() {
             continue;
         }
+        budget = left;
         let start_line = thread.get("startLine").and_then(Value::as_u64);
         out.push(CodeThread {
             id: text(thread, "id").to_owned(),

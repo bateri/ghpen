@@ -35,7 +35,8 @@ if it has not begun (listening to the topic `lists` begins it too). Params: none
 Result: `version` (ghpen's), `gh` (`present` or `missing`: whether `gh` is in the `PATH`), `inBateri`
 (ghpen runs in a pane of bateri, where a pane can be made), `noPane` (why a pane cannot be made here,
 or `null`), `panel` (how wide the person last left what stands beside the list, points, or `null`) and
-`list` (the list the person last looked at, or `null`) and `work` (what the last start chose, for the form
+`list` (the list the person last looked at, or `null`) and `diff` (how the diff of a file was last shown, `unified` or
+`split`, or `null`) and `work` (what the last start chose, for the form
 of Work on: `agent`, `folder`, `place`, each `null` until one was started) and `new` (what the last issue made
 chose, for the form of a new one: `repos`, the repositories it was made in, `owner/name`, the latest first, at
 most eight, and `assign`, whether it was assigned to the person, `null` until one was made).
@@ -200,9 +201,12 @@ tells it) and the words are not lost; nothing is sent again by the program.
 
 ### `pending_delete`
 
-Takes one comment out of the person's pending review (`deletePullRequestReviewComment`). Params: `comment` (a
-comment's `id`, one that `pull` told as `pending` and `mine`: the program holds those it told, and a comment it
-did not tell is `bad-params`: this call never deletes what was sent). Result: `{ ok: true }`.
+Takes one comment out of the person's pending review (`deletePullRequestReviewComment`). Params: `id` (the node
+id of the pull request, as `pull` told it) and `comment` (a comment's `id`, one that `pull` told as `pending` and
+`mine` in that pull request: the program holds those it told, and a comment it did not tell is `bad-params`: this
+call never deletes what was sent). What the program holds of a pull request is let go when its review is sent
+(`review`) or thrown away (`review_discard`) and a comment is let go when it was taken out, until `pull` tells
+again. Result: `{ ok: true }`.
 
 ### `review_discard`
 
@@ -327,6 +331,15 @@ file`), `old` and `new` (the numbers the line had before and has after, where it
 large, binary), and a patch of more than 3000 lines or 256 KiB is not told: `tooLarge` is `true` and
 `lines` is empty. A path that is not in the pull request is a failure (`unavailable`).
 
+`pairs` is the lines in two columns, for the view of two sides: a row each, `[left, right]`, each the place of a
+line in `lines` counted from 1 (the left is a line that was before the change, the right one that is after it) or
+`0` where that side has no line in the row. A line that did not change and a hunk's head stand on both sides of
+one row; a run of lines taken away and added after them is in rows of its own, the lines that are alike side by
+side (a line that was changed is one row) and the others one to one from the top of what lies between, the side
+with fewer lines left with `0`. Each side keeps the order of its lines, and every line is in one row. A run
+whose lines taken away times lines added is more than 4096 is paired one to one from its top. `pairs` is empty
+where `lines` is.
+
 ### `folder_repo`
 
 The repository of the folder the pen was opened in, where it is one of GitHub's: `gh repo view` there.
@@ -347,11 +360,16 @@ none. Result: `{}`.
 
 Keeps the list the person looks at, for the next `boot`. Params: `list`, one of the four. Result: `{}`.
 
+### `remember_diff`
+
+Keeps how the diff of a file is shown, for every pull request and the next `boot`. Params: `diff`, `unified` or
+`split`. Result: `{}`.
+
 ### `panel_width`
 
 Keeps how wide the person left what stands beside the list, for the next `boot`. Params: `width`
 (1 to 4000, points). Result: `{}`. What is kept is in `$XDG_STATE_HOME/ghpen/prefs.json`
-(`~/.local/state/ghpen`), which holds these two and nothing of GitHub's.
+(`~/.local/state/ghpen`), which holds these and nothing of GitHub's.
 
 ## Topic
 
