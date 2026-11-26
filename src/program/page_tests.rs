@@ -2691,6 +2691,15 @@ fn an_answer_is_a_row_while_it_is_empty_and_away_and_a_box_of_lines_while_it_has
     assert_eq!(top(&page, "talk-resolve:PRRT_231_a"), resolve);
     // Reply is no longer dim, and stands at the same top.
     assert_eq!(top(&page, "talk-reply:PRRT_231_a"), resolve);
+    // Resolved by the pointer while words are written in it: it folds to its line, and Show brings the words
+    // back where they were.
+    page.click("talk-resolve:PRRT_231_a")
+        .expect("Resolve conversation");
+    page.wait_for(WITHIN, |page| pressable(page, "talk-show:PRRT_231_a"))
+        .unwrap_or_else(|why| panic!("folded: {why:?}; {}", said(&page)));
+    page.click("talk-show:PRRT_231_a").expect("Show");
+    page.wait_for(WITHIN, |page| page.field(&field) == Some("Half a thought"))
+        .unwrap_or_else(|why| panic!("the words back: {why:?}; {}", said(&page)));
 }
 
 #[test]
