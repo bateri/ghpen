@@ -6,7 +6,7 @@
     "number": 235,
     "title": "Stream the audit log export",
     "url": "https://github.com/acme/api/pull/235",
-    "body": "Streams the audit log export instead of building it in memory.",
+    "body": "Exports stream as NDJSON instead of building the file in memory. A 2 GB export took the worker down.\n\n- One row per line, flushed as it is read\n- The old endpoint stays until 3.0",
     "isDraft": false,
     "state": "OPEN",
     "mergeable": "MERGEABLE",
@@ -14,8 +14,8 @@
     "reviewDecision": "REVIEW_REQUIRED",
     "headRefName": "deniz/pr-235",
     "baseRefName": "main",
-    "additions": 210,
-    "deletions": 31,
+    "additions": 188,
+    "deletions": 20,
     "viewerDidAuthor": false,
     "author": {
      "login": "deniz"
@@ -27,14 +27,37 @@
         "__typename": "User",
         "login": "ada"
        }
+      },
+      {
+       "requestedReviewer": {
+        "__typename": "Team",
+        "name": "api-reviewers"
+       }
       }
      ]
     },
     "latestReviews": {
-     "nodes": []
+     "nodes": [
+      {
+       "state": "COMMENTED",
+       "author": {
+        "login": "mert"
+       }
+      }
+     ]
     },
     "reviewThreads": {
-     "nodes": []
+     "nodes": [
+      {
+       "isResolved": false
+      },
+      {
+       "isResolved": false
+      },
+      {
+       "isResolved": false
+      }
+     ]
     },
     "statusCheckRollup": {
      "state": "SUCCESS",
@@ -68,25 +91,31 @@
      }
     },
     "files": {
-     "totalCount": 3,
+     "totalCount": 4,
      "nodes": [
       {
        "path": "src/audit/export.rs",
-       "additions": 140,
-       "deletions": 30,
-       "changeType": "MODIFIED"
+       "additions": 142,
+       "deletions": 0,
+       "changeType": "ADDED"
       },
       {
        "path": "src/audit/mod.rs",
-       "additions": 4,
-       "deletions": 1,
+       "additions": 18,
+       "deletions": 6,
        "changeType": "MODIFIED"
       },
       {
-       "path": "tests/export.rs",
-       "additions": 66,
-       "deletions": 0,
-       "changeType": "ADDED"
+       "path": "src/api/routes.rs",
+       "additions": 9,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "tests/audit_export.rs",
+       "additions": 19,
+       "deletions": 12,
+       "changeType": "MODIFIED"
       }
      ]
     },

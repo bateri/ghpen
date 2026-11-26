@@ -102,7 +102,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     for _ in 0..4 {
         page.press("j")?;
     }
-    opened(&mut page, "Ready to merge")?;
+    opened(&mut page, "No unresolved conversations")?;
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "own-panel.png");
 
@@ -112,7 +112,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.wait_for(crate::page_tests::WITHIN, |page| {
         page.says("Stream the audit log export")
     })?;
-    opened(&mut page, "REVIEW")?;
+    opened(&mut page, "Waiting: review required")?;
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "reviews-panel.png");
 

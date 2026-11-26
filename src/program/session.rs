@@ -373,7 +373,17 @@ impl Session {
     /// The words that say why not.
     pub fn pull(&self, repo: &str, number: u64) -> Result<PullDetail, String> {
         let answer = self.shared.client.pull(repo, number, &|| false);
-        self.noted(answer)
+        let mut detail = self.noted(answer)?;
+        // (The person is told as "you", not by their login.)
+        let login = self.state().login.clone();
+        if let Some(login) = login {
+            for who in &mut detail.review.waiting {
+                if who.eq_ignore_ascii_case(&login) {
+                    "you".clone_into(who);
+                }
+            }
+        }
+        Ok(detail)
     }
 
     /// The issue `number` of `repo` in full.

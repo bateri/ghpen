@@ -273,6 +273,9 @@ local host = {
 	label = function(id)
 		return commands.label(id)
 	end,
+	first = function(id)
+		return commands.first(id)
+	end,
 	unfolded = function(row)
 		return P.folded[check_key(row)] == true
 	end,
@@ -324,6 +327,7 @@ end
 local TONES = {
 	ok = { icons.tick, "success" },
 	warn = { function() return icons.cross("warning") end, "warning" },
+	wait = { function() return icons.ring("warning") end, "warning" },
 	bad = { icons.cross, "error" },
 	dim = { icons.ring, "dim" },
 }
@@ -463,6 +467,9 @@ function panel.press(id)
 		return true
 	elseif id == "panel-github" then
 		return P.open ~= nil and P.open.url ~= nil and { link = P.open.url } or true
+	elseif id == "panel-unresolved" then
+		panel.to_conversation()
+		return true
 	elseif id == "panel-retry" then
 		panel.refresh()
 		return true

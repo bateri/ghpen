@@ -507,10 +507,7 @@ mod tests {
         assert_eq!(read.id, "acme/api#231");
         assert_eq!(read.state, "open");
         assert!(read.mine);
-        assert_eq!(
-            read.merge,
-            "Blocked: 2 checks failing, 1 check running, changes requested"
-        );
+        assert_eq!(read.merge, "Blocked: 2 checks failing, changes requested");
         assert_eq!(
             (read.checks.failed, read.checks.running, read.checks.passed),
             (2, 1, 1)

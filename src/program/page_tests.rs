@@ -664,7 +664,7 @@ fn enter_opens_the_pull_request_beside_the_list_and_escape_closes_it() {
     open_panel(
         &mut page,
         "#231",
-        "Blocked: 1 check failing, 1 check running, changes requested",
+        "Blocked: 1 check failing, changes requested",
     );
     // The list is still there, and the panel is a pull request whole: its head, its sections.
     assert!(page.says("#96"), "{}", said(&page));
@@ -813,4 +813,34 @@ fn the_card_of_lists_finds_the_folders_repository_and_searches_github_by_typing(
     page.press("escape").expect("escape");
     page.wait_for(WITHIN, |page| page.says("Needs you"))
         .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_asked_of_the_person_says_what_it_waits_for_and_names_them_as_you() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("2").expect("2");
+    page.wait_for(WITHIN, |page| page.says("#235"))
+        .expect("the reviews are there");
+    open_panel(&mut page, "#235", "Waiting: review required");
+    // Not a stop: a ring, and the person is "you", not their login. The line of the conversations on the
+    // code says how many are open, and is pressable.
+    assert!(page.says("Waiting for you"), "{}", said(&page));
+    assert!(page.says("3 unresolved conversations"), "{}", said(&page));
+    assert!(pressable(&page, "panel-unresolved"), "{}", said(&page));
+    assert!(!page.says("Blocked"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_line_of_unresolved_conversations_is_there_where_there_are_none() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.press("escape").expect("escape");
+    for _ in 0..4 {
+        page.press("j").expect("j");
+    }
+    open_panel(&mut page, "#227", "No unresolved conversations");
+    assert!(page.says("Ready to merge"), "{}", said(&page));
+    assert!(!pressable(&page, "panel-unresolved"), "{}", said(&page));
 }

@@ -69,8 +69,10 @@ allows of each) and `number` (1 or more). Result: `nodeId`, `id` (`owner/name#nu
 `title`, `url`, `state` (`open`, `draft`, `merged` or `closed`), `author`, `head`, `base`, `mine` (the person
 opened it), `merge` (one sentence: why it cannot be merged yet, or that it can; `Merged`, `Closed without
 merging`, `This is a draft`, `Conflicts with main must be resolved`, `Blocked: 1 check failing, changes
-requested`, `Checking whether it can merge`, `Behind main: update the branch`, `Ready to merge`) and `tone`
-(`ok`, `warn`, `bad` or `dim`), `checks`, `review`, `files`, `filesTotal`, `additions`, `deletions`, `body`
+requested` (what stops it: a check that failed, a change asked for; a check still running is not said
+beside them), `Waiting: review required, 1 check running` (what is waited for), `Checking whether it can
+merge`, `Behind main: update the branch`, `Ready to merge`) and `tone` (`ok`, `warn` (a conflict), `wait`,
+`bad` or `dim`), `checks`, `review`, `files`, `filesTotal`, `additions`, `deletions`, `body`
 (Markdown, written by someone else: shown as text; at most 20000 characters, `bodyCut` says it was cut) and
 `conversation`.
 
@@ -79,7 +81,7 @@ running, each `name`, `state` (`fail` or `run`), `job` (the id of the job of Git
 one), `url` and `says` (what an older status says of itself; it has no log). `review` is `decision`
 (`approved`, `changes`, `required`, or left out), `people` (each one's last review: `login`, `state`:
 `approved`, `changes`, `commented`, `dismissed`), `waiting` (whom a review is asked of and has not come
-from) and `unresolved` (the conversations on the code that are not resolved). `files` are `path`, `status`,
+from; the person is `you`) and `unresolved` (the conversations on the code that are not resolved). `files` are `path`, `status`,
 `additions`, `deletions` (at most 100). `conversation` is the comments and the reviews that say something,
 oldest first, at most 30: `kind` (`comment` or `review`), `author`, `at`, `state` (a review's verdict),
 `body` (at most 4000 characters) and `cut`.

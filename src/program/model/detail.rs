@@ -100,7 +100,10 @@ pub struct Entry {
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
     Ok,
+    /// Something to look at, not a stop: a conflict.
     Warn,
+    /// Waiting for what will come (a review, a check): a ring, not a cross.
+    Wait,
     Bad,
     Dim,
 }
@@ -227,6 +230,8 @@ pub fn merge_line(facts: &MergeFacts<'_>) -> (String, Tone) {
             Tone::Warn,
         );
     }
+    // What stops it: a check that failed, a change asked for. A check still running does not stop
+    // anything that is already stopped, so it is not said beside them.
     let mut blockers: Vec<String> = Vec::new();
     let checks_word = |count: usize| if count == 1 { "check" } else { "checks" };
     if checks.failed > 0 {
@@ -236,25 +241,26 @@ pub fn merge_line(facts: &MergeFacts<'_>) -> (String, Tone) {
             checks_word(checks.failed)
         ));
     }
+    if decision == Some("CHANGES_REQUESTED") {
+        blockers.push("changes requested".to_owned());
+    }
+    if !blockers.is_empty() {
+        return (format!("Blocked: {}", blockers.join(", ")), Tone::Bad);
+    }
+    // What is waited for: a review that is required, checks that are still running.
+    let mut waits: Vec<String> = Vec::new();
+    if decision == Some("REVIEW_REQUIRED") {
+        waits.push("review required".to_owned());
+    }
     if checks.running > 0 {
-        blockers.push(format!(
+        waits.push(format!(
             "{} {} running",
             checks.running,
             checks_word(checks.running)
         ));
     }
-    match decision {
-        Some("CHANGES_REQUESTED") => blockers.push("changes requested".to_owned()),
-        Some("REVIEW_REQUIRED") => blockers.push("review required".to_owned()),
-        _ => {}
-    }
-    if !blockers.is_empty() {
-        let tone = if checks.failed > 0 || decision == Some("CHANGES_REQUESTED") {
-            Tone::Bad
-        } else {
-            Tone::Warn
-        };
-        return (format!("Blocked: {}", blockers.join(", ")), tone);
+    if !waits.is_empty() {
+        return (format!("Waiting: {}", waits.join(", ")), Tone::Wait);
     }
     if unknown {
         return ("Checking whether it can merge".to_owned(), Tone::Dim);
@@ -308,13 +314,22 @@ mod tests {
     }
 
     #[test]
-    fn the_merge_line_is_one_sentence_by_what_blocks_the_merge() {
+    fn the_merge_line_is_one_sentence_by_what_stops_the_merge_or_is_waited_for() {
         let (words, tone) = line(false, false, &checks(1, 0), Some("CHANGES_REQUESTED"));
         assert_eq!(words, "Blocked: 1 check failing, changes requested");
         assert_eq!(tone, Tone::Bad);
+        // A check still running is not said beside one that failed.
+        assert_eq!(
+            line(false, false, &checks(2, 1), None).0,
+            "Blocked: 2 checks failing"
+        );
         let (words, tone) = line(false, false, &checks(0, 2), Some("REVIEW_REQUIRED"));
-        assert_eq!(words, "Blocked: 2 checks running, review required");
-        assert_eq!(tone, Tone::Warn);
+        assert_eq!(words, "Waiting: review required, 2 checks running");
+        assert_eq!(tone, Tone::Wait);
+        assert_eq!(
+            line(false, false, &checks(0, 0), Some("REVIEW_REQUIRED")).0,
+            "Waiting: review required"
+        );
         assert_eq!(
             line(false, false, &checks(0, 0), Some("APPROVED")),
             ("Ready to merge".to_owned(), Tone::Ok)

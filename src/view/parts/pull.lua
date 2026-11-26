@@ -147,18 +147,42 @@ local function checks_section(d, host)
 	return words.section(words.heading("Checks", total), content)
 end
 
-local function review_section(d)
-	local review = d.review
-	if review.decision == nil and #review.people == 0 and #review.waiting == 0 and review.unresolved == 0 then
-		return nil
+-- The line of the conversations on the code: how many are not resolved, and the key that goes to them;
+-- where none is, the same line, dim, that does nothing. It is there whatever the review is, so that it is
+-- in the same place from one pull request to the next.
+local function unresolved_line(count, host)
+	local text = count > 0
+			and string.format("%d unresolved %s", count, plural(count, "conversation", "conversations"))
+		or "No unresolved conversations"
+	local row = b.div():row():items_center():gap(8):h(30):px(8):ml(-8):mr(-8):rounded(6):no_shrink()
+	row:child(icons.comment(count > 0 and "foreground" or "dim"))
+	row:child(b.text(text):color(count > 0 and "foreground" or "dim"):truncate():min_w(0):grow(1))
+	if count > 0 then
+		local id = "panel-unresolved"
+		kit.buttons[id] = true
+		row:press(id)
+			:focusable()
+			:role("button")
+			:label(text .. ", go to them")
+			:bg(u:hovered(id) and b.alpha("foreground", 0.1) or b.alpha("foreground", 0.05))
+			:border(1, u:focus_visible(id) and u.theme.ring or u.theme.clear)
+		local key = host.first("conversation")
+		if key ~= nil then
+			row:child(u:kbd(key, { quiet = true }))
+		end
 	end
+	return row
+end
+
+local function review_section(d, host)
+	local review = d.review
 	local content = b.div():col():gap(6):no_shrink()
 	if review.decision == "approved" then
 		content:child(marked(icons.tick(), "Approved", "success"))
 	elseif review.decision == "changes" then
 		content:child(marked(icons.cross(), "Changes requested", "error"))
 	elseif review.decision == "required" then
-		content:child(marked(icons.ring(), "Review required", "dim"))
+		content:child(marked(icons.ring("warning"), "Review required", "warning"))
 	end
 	for _, person in review.people do
 		local verdict = VERDICTS[person.state] or VERDICTS.commented
@@ -175,49 +199,29 @@ local function review_section(d)
 	if #review.waiting > 0 then
 		content:child(marked(icons.ring(), "Waiting for " .. table.concat(review.waiting, ", "), "dim"))
 	end
-	if review.unresolved > 0 then
-		content:child(
-			marked(
-				icons.comment(),
-				string.format(
-					"%d unresolved %s",
-					review.unresolved,
-					plural(review.unresolved, "conversation", "conversations")
-				),
-				"foreground"
-			)
-		)
-	end
+	content:child(unresolved_line(review.unresolved, host))
 	return words.section(words.heading("Review"), content)
 end
 
--- Five squares: how much of the change of a file is added and how much taken away.
-local function stat(additions, deletions)
-	local box = b.div():row():gap(2):no_shrink()
+-- The bar of a file: five blocks, as many coloured as its lines are of those of the file that changes
+-- most (at least one where it changes any), shared between what it adds and what it takes away; the rest
+-- grey.
+local BLOCKS = 5
+
+local function stat(additions, deletions, most)
 	local total = additions + deletions
-	local green, red = 0, 0
-	if total > 0 then
-		green = math.floor(5 * additions / total + 0.5)
-		red = 5 - green
-		if additions > 0 and green == 0 then
-			green, red = 1, 4
-		elseif deletions > 0 and red == 0 then
-			green, red = 4, 1
-		end
-	end
-	for index = 1, 5 do
-		local color = b.alpha("foreground", 0.2)
-		if index <= green then
-			color = "success"
-		elseif index <= green + red then
-			color = "error"
-		end
+	local filled = total > 0 and math.max(1, math.ceil(BLOCKS * total / math.max(most, 1))) or 0
+	filled = math.min(filled, BLOCKS)
+	local green = total > 0 and math.floor(filled * additions / total + 0.5) or 0
+	local box = b.div():row():gap(2):no_shrink()
+	for index = 1, BLOCKS do
+		local color = index <= green and "success" or index <= filled and "error" or b.alpha("foreground", 0.2)
 		box:child(b.div():size(8, 8):rounded(1):bg(color):no_shrink())
 	end
 	return box
 end
 
-local function file_row(file, index, host)
+local function file_row(file, index, host, most)
 	local name = string.match(file.path, "([^/]+)$") or file.path
 	local dir = string.sub(file.path, 1, #file.path - #name)
 	local id = "file:" .. index
@@ -231,9 +235,13 @@ local function file_row(file, index, host)
 			:bg(u:hovered(id) and b.alpha("foreground", 0.07) or nil)
 			:border(1, u:focus_visible(id) and u.theme.ring or u.theme.clear)
 	end
-	line:child(stat(file.additions, file.deletions))
-	line:child(b.text(string.format("+%d", file.additions)):color("success"):w(46):no_shrink():align("end"))
-	line:child(b.text(string.format("\u{2212}%d", file.deletions)):color("error"):w(46):no_shrink():align("end"))
+	line:child(stat(file.additions, file.deletions, most))
+	line:child(
+		b.text(string.format("+%d", file.additions)):color(file.additions > 0 and "success" or "dim"):w(46):no_shrink():align("end")
+	)
+	line:child(
+		b.text(string.format("\u{2212}%d", file.deletions)):color(file.deletions > 0 and "error" or "dim"):w(46):no_shrink():align("end")
+	)
 	line:child(
 		b.div()
 			:row()
@@ -254,8 +262,12 @@ local function files_section(d, host)
 	totals:child(b.text(string.format("+%d", d.additions)):color("success"):no_shrink())
 	totals:child(b.text(string.format("\u{2212}%d", d.deletions)):color("error"):no_shrink())
 	local content = b.div():col():gap(2):no_shrink()
+	local most = 0
+	for _, file in d.files do
+		most = math.max(most, file.additions + file.deletions)
+	end
 	for index, file in d.files do
-		content:child(file_row(file, index, host))
+		content:child(file_row(file, index, host, most))
 	end
 	if d.filesTotal > #d.files then
 		content:child(
@@ -311,7 +323,7 @@ end
 -- The body of the panel of a pull request, whose answer is `d`.
 function pull.body(d, host)
 	local box = b.div():col():gap(26):no_shrink()
-	for _, section in { checks_section(d, host), review_section(d), files_section(d, host), description(d), conversation(d) } do
+	for _, section in { checks_section(d, host), review_section(d, host), files_section(d, host), description(d), conversation(d) } do
 		if section ~= nil then
 			box:child(section)
 		end
