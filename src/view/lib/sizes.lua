@@ -15,6 +15,10 @@ local SIZE = {
 	-- The place that closes or reopens what is open, at the end of the comment's row, as wide as its
 	-- longest words (Close with comment, and its mark and key) so that nothing moves as they change.
 	close_slot = 194,
+	-- The width of New issue's button at the end of the head (its words, a space and its key).
+	new_button = 128,
+	-- The labels of the form of a new issue.
+	new_label = 96,
 	-- The dialog of Merge pull request: its actions (the methods, and Cancel) are on one line.
 	merge_dialog = 636,
 	head_bottom = 9,

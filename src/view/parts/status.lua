@@ -6,6 +6,7 @@ local kit = require("../lib/kit")
 local commands = require("./commands")
 local head = require("./head")
 local list = require("./list")
+local new = require("./new")
 local panel = require("./panel")
 local help = require("./help")
 local review = require("./review")
@@ -131,6 +132,19 @@ function status.view()
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
 		return line({ start = start, finish = status.finish() })
 	end
+	if new.menu_open() then
+		-- A menu of the form of a new issue is open: it has the keyboard.
+		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+		start[#start + 1] = { key = "choose", words = keyed({ "enter" }, "choose"), priority = 7 }
+		start[#start + 1] = { key = "close", words = keyed({ "escape" }, "close the menu"), priority = 6 }
+		return line({ start = start, finish = status.finish() })
+	end
+	if new.is_open() then
+		-- The form of a new issue: Tab goes through its fields (Create has its key in it).
+		start[#start + 1] = { key = "field", words = keyed({ "tab" }, "next field"), priority = 8 }
+		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+		return line({ start = start, finish = status.finish() })
+	end
 	if panel.is_open() and work.menu_open() then
 		-- The menu of the tasks is open: it has the keyboard.
 		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
@@ -170,6 +184,10 @@ function status.view()
 			if u:target() == nil and commands.enabled(commands.get("done")) then
 				start[#start + 1] = { key = "done", words = hint({ "done" }, "done"), priority = 4 }
 			end
+			if u:target() == nil and commands.enabled(commands.get("new_issue")) then
+				-- (Left out where the button of the head has its key: a key is written once on a screen.)
+				start[#start + 1] = { key = "new_issue", words = hint({ "new_issue" }, "new issue"), priority = 5 }
+			end
 			if u:target() == nil and commands.enabled(commands.get("lists")) then
 				start[#start + 1] = { key = "lists", words = hint({ "lists" }, "more lists"), priority = 5 }
 			end
@@ -194,6 +212,9 @@ function status.view()
 	end
 	if commands.enabled(commands.get("done")) then
 		start[#start + 1] = { key = "done", words = hint({ "done" }, "done"), priority = 4 }
+	end
+	if not typing and commands.enabled(commands.get("new_issue")) then
+		start[#start + 1] = { key = "new_issue", words = hint({ "new_issue" }, "new issue"), priority = 5 }
 	end
 	if not typing and commands.enabled(commands.get("lists")) then
 		start[#start + 1] = { key = "lists", words = hint({ "lists" }, S.width < kit.SIZE.beside and "lists" or "more lists"), priority = 5 }

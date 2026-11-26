@@ -10,7 +10,9 @@
 //! - an issue closed as completed or as not planned (never as a duplicate, which names another issue),
 //!   and reopened; a pull request closed and reopened, merged (by a method the repository allows, onto
 //!   the head the person looked at) and made ready for review;
-//! - the person themselves assigned to an issue, and taken off it (no one else is named here).
+//! - the person themselves assigned to an issue, and taken off it (no one else is named here);
+//! - an issue made (`createIssue`), in a repository the person names, with their own title and words,
+//!   assigned to the person themselves or to no one, and, where it is a sub-issue, under its parent.
 //!
 //! Everything else that is read goes through `Client::run_in`, which refuses a call that looks like a
 //! write (a method other than the default, a field to send, a GraphQL mutation); a write goes through
@@ -29,6 +31,12 @@ use super::{Client, Problem, rate_limited, signed_out, validate, words};
 /// The most characters of the words of a comment or a review (GitHub's own limit).
 pub const BODY_MOST: usize = 65_536;
 
+/// The most characters of the title of an issue (GitHub's own limit).
+pub const TITLE_MOST: usize = 256;
+
+/// The most characters of the name of an issue template.
+const TEMPLATE_MOST: usize = 255;
+
 /// How long `gh` is given to send a write.
 const WRITE_SECONDS: u64 = 30;
 
@@ -45,6 +53,10 @@ const REOPEN_PULL: &str = "mutation ReopenPull($pull: ID!) { reopenPullRequest(i
 const MERGE_PULL: &str = "mutation MergePull($pull: ID!, $method: PullRequestMergeMethod!, $oid: GitObjectID!) { mergePullRequest(input: { pullRequestId: $pull, mergeMethod: $method, expectedHeadOid: $oid }) { pullRequest { id state } } }";
 const READY_PULL: &str = "mutation ReadyPull($pull: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $pull }) { pullRequest { id isDraft } } }";
 const ASSIGN: &str = "mutation Assign($subject: ID!, $person: ID!) { addAssigneesToAssignable(input: { assignableId: $subject, assigneeIds: [$person] }) { assignable { __typename } } }";
+const CREATE_ISSUE: &str = "mutation CreateIssue($repo: ID!, $title: String!, $body: String, $assignees: [ID!], $template: String) { createIssue(input: { repositoryId: $repo, title: $title, body: $body, assigneeIds: $assignees, issueTemplate: $template }) { issue { id number title url } } }";
+/// The same, under a parent: its own text, so that an issue that has none does not depend on what GitHub
+/// says of sub-issues.
+const CREATE_SUB_ISSUE: &str = "mutation CreateSubIssue($repo: ID!, $title: String!, $body: String, $assignees: [ID!], $template: String, $parent: ID!) { createIssue(input: { repositoryId: $repo, title: $title, body: $body, assigneeIds: $assignees, issueTemplate: $template, parentIssueId: $parent }) { issue { id number title url } } }";
 const UNASSIGN: &str = "mutation Unassign($subject: ID!, $person: ID!) { removeAssigneesFromAssignable(input: { assignableId: $subject, assigneeIds: [$person] }) { assignable { __typename } } }";
 
 /// What a review says of the pull request. There is no `Dismiss`: GitHub has it, ghpen cannot say it.
@@ -201,6 +213,17 @@ pub enum Write<'a> {
         subject: &'a str,
         person: &'a str,
     },
+    /// `repo` is the node id of the repository (what the form was told of it), `assignee` the person
+    /// themselves where the issue is to be theirs, `template` the name of one of the repository's issue
+    /// templates, `parent` the node id of the issue it is to be under.
+    CreateIssue {
+        repo: &'a str,
+        title: &'a str,
+        body: &'a str,
+        assignee: Option<&'a str>,
+        template: Option<&'a str>,
+        parent: Option<&'a str>,
+    },
 }
 
 /// What is run for a write: the arguments of `gh` and what is on its stdin.
@@ -241,6 +264,30 @@ fn moment(text: &str) -> bool {
 /// A commit's id: 40 hexadecimal digits (64 where the repository is of the newer kind).
 fn commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The title of an issue: a line of words, not more than GitHub takes.
+fn title_ok(title: &str) -> Result<(), String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("An issue needs a title".to_owned());
+    }
+    if title.chars().count() > TITLE_MOST {
+        return Err(format!("A title is up to {TITLE_MOST} characters"));
+    }
+    if title.chars().any(char::is_control) {
+        return Err("A title is one line".to_owned());
+    }
+    Ok(())
+}
+
+/// The name of an issue template: a short line.
+fn name_ok(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.chars().count() > TEMPLATE_MOST || name.chars().any(char::is_control)
+    {
+        return Err("That is not the name of an issue template".to_owned());
+    }
+    Ok(())
 }
 
 /// What `write` is, as a call of `gh`, or why it cannot be one.
@@ -370,6 +417,37 @@ pub fn prepare(write: &Write<'_>) -> Result<Sending, String> {
             id(pull, "a pull request")?;
             Ok(graphql("ReadyPull", READY_PULL, json!({ "pull": pull })))
         }
+        Write::CreateIssue {
+            repo,
+            title,
+            body,
+            assignee,
+            template,
+            parent,
+        } => {
+            id(repo, "a repository")?;
+            title_ok(title)?;
+            body_ok(body, false)?;
+            if let Some(person) = assignee {
+                id(person, "a person")?;
+            }
+            if let Some(name) = template {
+                name_ok(name)?;
+            }
+            let mut variables = json!({
+                "repo": repo,
+                "title": title.trim(),
+                "body": if body.trim().is_empty() { Value::Null } else { Value::String((*body).to_owned()) },
+                "assignees": assignee.map_or_else(Vec::new, |person| vec![person]),
+                "template": template.map_or(Value::Null, |name| Value::String(name.to_owned())),
+            });
+            if let Some(parent) = parent {
+                id(parent, "an issue")?;
+                variables["parent"] = Value::String((*parent).to_owned());
+                return Ok(graphql("CreateSubIssue", CREATE_SUB_ISSUE, variables));
+            }
+            Ok(graphql("CreateIssue", CREATE_ISSUE, variables))
+        }
         Write::Assign { subject, person } | Write::Unassign { subject, person } => {
             id(subject, "an issue")?;
             id(person, "a person")?;
@@ -398,6 +476,12 @@ enum Var {
     Commit,
     /// The person's words: a string within GitHub's limit, or nothing.
     Words,
+    /// The title of an issue: one line of words that is not empty, within GitHub's limit.
+    Title,
+    /// The name of an issue template, or nothing.
+    Name,
+    /// No one, or one person: a list of at most one node id.
+    Person,
 }
 
 impl Var {
@@ -414,6 +498,18 @@ impl Var {
                         .as_str()
                         .is_some_and(|words| words.chars().count() <= BODY_MOST)
             }
+            Self::Title => value.as_str().is_some_and(|title| title_ok(title).is_ok()),
+            Self::Name => {
+                value.is_null() || value.as_str().is_some_and(|name| name_ok(name).is_ok())
+            }
+            Self::Person => value.as_array().is_some_and(|people| {
+                people.len() <= 1
+                    && people.iter().all(|person| {
+                        person
+                            .as_str()
+                            .is_some_and(|id| validate::node_id(id).is_some())
+                    })
+            }),
         }
     }
 }
@@ -485,6 +581,29 @@ const MUTATIONS: &[Mutation] = &[
         name: "Assign",
         query: ASSIGN,
         variables: &[("subject", Var::Id), ("person", Var::Id)],
+    },
+    Mutation {
+        name: "CreateIssue",
+        query: CREATE_ISSUE,
+        variables: &[
+            ("repo", Var::Id),
+            ("title", Var::Title),
+            ("body", Var::Words),
+            ("assignees", Var::Person),
+            ("template", Var::Name),
+        ],
+    },
+    Mutation {
+        name: "CreateSubIssue",
+        query: CREATE_SUB_ISSUE,
+        variables: &[
+            ("repo", Var::Id),
+            ("title", Var::Title),
+            ("body", Var::Words),
+            ("assignees", Var::Person),
+            ("template", Var::Name),
+            ("parent", Var::Id),
+        ],
     },
     Mutation {
         name: "Unassign",
@@ -577,6 +696,15 @@ pub fn looks_like_write(args: &[String], stdin: Option<&str>) -> bool {
 
 /// Whether the words of a failed run leave it open that GitHub got the write: the request may have
 /// gone out and the answer not come back.
+/// Whether what GitHub answered has the result of a write in its `data`, whatever else it said: the
+/// answer of a write that failed in a part carries it, and that part may have been made.
+fn partly_done(out: &str) -> bool {
+    serde_json::from_str::<Value>(out)
+        .ok()
+        .and_then(|answer| answer.get("data").and_then(Value::as_object).cloned())
+        .is_some_and(|data| data.values().any(|value| !value.is_null()))
+}
+
 fn ambiguous(said: &str) -> bool {
     let said = said.to_ascii_lowercase();
     [
@@ -602,6 +730,16 @@ impl Client {
     /// `Bad` where the words are not what the write takes, `Refused` where it was not made, `Lost`
     /// where GitHub may have it and did not say.
     pub fn write(&self, write: &Write<'_>) -> Result<(), Failed> {
+        self.send(write).map(|_| ())
+    }
+
+    /// Makes `write` as `write` does, and gives the `data` GitHub answered with (null where the call was
+    /// not GraphQL): what an issue that was made is, for a write that makes something.
+    ///
+    /// # Errors
+    ///
+    /// As `write`.
+    pub fn send(&self, write: &Write<'_>) -> Result<Value, Failed> {
         let sending = prepare(write).map_err(Failed::Bad)?;
         if !allowed(&sending) {
             return Err(Failed::Refused(Problem::Failed(
@@ -641,6 +779,10 @@ impl Client {
         if !ran.ok {
             let said = format!("{}\n{}", ran.err, ran.out);
             let line = words(&ran.reason(&ran.out));
+            if sending.args.get(1).map(String::as_str) == Some("graphql") && partly_done(&ran.out) {
+                // `gh` says an error and GitHub's answer has a part of the write in it: it may have been made.
+                return Err(Failed::Lost(line));
+            }
             return Err(if signed_out(&said) {
                 Failed::Refused(Problem::SignedOut(words(&ran.err)))
             } else if rate_limited(&said) {
@@ -653,7 +795,7 @@ impl Client {
         }
         if sending.args.get(1).map(String::as_str) != Some("graphql") {
             // (The notifications' calls: the answer is no content, or a word about the background.)
-            return Ok(());
+            return Ok(Value::Null);
         }
         let answer: Option<Value> = serde_json::from_str(&ran.out).ok();
         let Some(answer) = answer else {
@@ -665,6 +807,14 @@ impl Client {
         if let Some(errors) = answer.get("errors").and_then(Value::as_array)
             && let Some(first) = errors.first()
         {
+            if partly_done(&ran.out) {
+                return Err(Failed::Lost(words(
+                    first
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("GitHub did not take all of it"),
+                )));
+            }
             let message = first
                 .get("message")
                 .and_then(Value::as_str)
@@ -675,12 +825,12 @@ impl Client {
                 Problem::Failed(words(message))
             }));
         }
-        let made = answer
-            .get("data")
-            .and_then(Value::as_object)
+        let data = answer.get("data").cloned().unwrap_or(Value::Null);
+        let made = data
+            .as_object()
             .is_some_and(|data| data.values().any(|value| !value.is_null()));
         if made {
-            Ok(())
+            Ok(data)
         } else {
             Err(Failed::Refused(Problem::Failed(
                 "GitHub did not take it".to_owned(),
@@ -866,6 +1016,97 @@ mod tests {
             let sending = prepare(&write).unwrap();
             assert!(allowed(&sending), "{name}");
             assert_eq!(variables(&sending), json!({ "subject": ID, "person": ME }));
+        }
+    }
+
+    #[test]
+    fn an_issue_made_is_one_of_two_calls_the_list_allows_and_the_words_are_checked() {
+        let plain = prepare(&Write::CreateIssue {
+            repo: "R_kgDOapi",
+            title: "  Send Retry-After on 503  ",
+            body: "### What happens\nA 503 has no header.",
+            assignee: Some(ME),
+            template: Some("Bug report"),
+            parent: None,
+        })
+        .unwrap();
+        assert!(allowed(&plain));
+        let said = variables(&plain);
+        assert_eq!(said["title"], "Send Retry-After on 503");
+        assert_eq!(said["assignees"], json!([ME]));
+        assert_eq!(said["template"], "Bug report");
+        assert!(said.get("parent").is_none());
+        // The words are a variable of one line, never part of the query.
+        assert!(!plain.stdin.as_deref().unwrap().contains('\n'));
+        assert!(!CREATE_ISSUE.contains("Retry-After"));
+        // No assignee, no template, no words: nothing is sent for them, and a blank body is none.
+        let bare = prepare(&Write::CreateIssue {
+            repo: "R_kgDOapi",
+            title: "T",
+            body: " \n ",
+            assignee: None,
+            template: None,
+            parent: None,
+        })
+        .unwrap();
+        assert!(allowed(&bare));
+        let said = variables(&bare);
+        assert_eq!(said["assignees"], json!([]));
+        assert!(said["body"].is_null() && said["template"].is_null());
+        // Under a parent it is the other call, which names the parent.
+        let sub = prepare(&Write::CreateIssue {
+            repo: "R_kgDOapi",
+            title: "T",
+            body: "",
+            assignee: Some(ME),
+            template: None,
+            parent: Some("I_kwDOparent"),
+        })
+        .unwrap();
+        assert!(allowed(&sub));
+        assert_eq!(variables(&sub)["parent"], "I_kwDOparent");
+        assert!(!CREATE_ISSUE.contains("parentIssueId"));
+        // What is not an issue's: no title, a title of two lines or too long, a repository or a person or
+        // a parent that is not an id, a template with a control in its name, more words than GitHub takes.
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut sending = sub.clone();
+            let mut body: Value = serde_json::from_str(sending.stdin.as_deref().unwrap()).unwrap();
+            change(&mut body["variables"]);
+            sending.stdin = Some(body.to_string());
+            sending
+        };
+        for sending in [
+            with(&|v| v["title"] = json!("")),
+            with(&|v| v["title"] = json!("two\nlines")),
+            with(&|v| v["title"] = json!("x".repeat(TITLE_MOST + 1))),
+            with(&|v| v["repo"] = json!("a b")),
+            with(&|v| v["assignees"] = json!([ME, ME])),
+            with(&|v| v["assignees"] = json!(["a b"])),
+            with(&|v| v["assignees"] = json!(ME)),
+            with(&|v| v["parent"] = json!("a/b")),
+            with(&|v| v["template"] = json!("a\u{7}b")),
+            with(&|v| v["body"] = json!("x".repeat(BODY_MOST + 1))),
+            with(&|v| v["labelIds"] = json!([ME])),
+        ] {
+            assert!(!allowed(&sending), "{sending:?}");
+        }
+        for (title, body) in [
+            ("", ""),
+            ("a\nb", ""),
+            ("T", &"x".repeat(BODY_MOST + 1)[..]),
+        ] {
+            assert!(
+                prepare(&Write::CreateIssue {
+                    repo: "R_kgDOapi",
+                    title,
+                    body,
+                    assignee: None,
+                    template: None,
+                    parent: None,
+                })
+                .is_err(),
+                "{title:?}"
+            );
         }
     }
 
@@ -1214,6 +1455,19 @@ mod tests {
                 "Can not approve your own pull request".to_owned()
             )))
         );
+        // An error beside a result: `gh` ends with a failure and says the body, which has the part of the
+        // write that was made. That is not a no: it may have been made, and is said so.
+        let partly = r#"{"data":{"createIssue":{"issue":{"id":"I_kwDOABC1","number":9,"url":"https://github.com/o/r/issues/9"}}},"errors":[{"message":"Could not resolve to a node with the global id of 'x'"}]}"#;
+        let gh = Recorder::saying(ran(false, partly, "gh: Could not resolve\n"));
+        assert!(matches!(
+            Client::new(gh.clone()).write(&review),
+            Err(Failed::Lost(_))
+        ));
+        let gh = Recorder::saying(ran(true, partly, ""));
+        assert!(matches!(
+            Client::new(gh).write(&review),
+            Err(Failed::Lost(_))
+        ));
     }
 
     /// The only place a write is spelled in the program's source is this file: a mutation, a method of

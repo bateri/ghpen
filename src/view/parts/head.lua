@@ -244,6 +244,14 @@ local function filter_box(width)
 	return box:grow(1):min_w(0)
 end
 
+-- Whether the head has room for the button of New issue at its end, beside the filter (as wide as it is
+-- whole): the list's room less the margins, what the head has already (the tabs, or the button of the
+-- lists), the filter and the button. Where it has not, the key is on the line of keys.
+local function holds_new(width)
+	local least = head.tabbed() and SIZE.tabbed_least + (SIZE.filter - SIZE.tab_filter) or SIZE.stacked + SIZE.filter
+	return width >= least + 10 + SIZE.new_button
+end
+
 -- The head, `width` points wide: the list's room.
 function head.view(width)
 	local stacked = width < SIZE.stacked
@@ -254,6 +262,15 @@ function head.view(width)
 		-- (With the tabs the filter has what they leave: the whole of its hint where the page has room.)
 		local roomy = S.width >= SIZE.tabs_from + SIZE.filter - SIZE.tab_filter + 20
 		bar:child(filter_box(head.tabbed() and not roomy and SIZE.tab_filter or SIZE.filter))
+		if holds_new(width) then
+			-- (Dim while a form is open: one at a time.)
+			local busy = S.new_open or act.forms_open ~= nil and act.forms_open()
+			bar:child(kit.button("new-issue", "New issue", {
+				suffix = commands.label("new_issue"),
+				disabled = busy,
+				tip = busy and "A form is open" or "Write an issue on GitHub",
+			}))
+		end
 	end
 	local box = b.div():col():no_shrink():child(bar)
 	if stacked then

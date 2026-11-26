@@ -50,13 +50,13 @@ the files with their diffstat, the description and the conversation. The panel f
 by its edge; where the pane is too narrow for both, it has the pane. An issue shows its labels, assignees,
 milestone, sub-issues and the pull request that closes it; a click on one (or `⌘⇧↓`) opens it in the panel.
 Each conversation on the code that is not resolved
-is a block of its own (where it is, who began it, how many answered); `C` goes to the first. What the pointer
+is a block of its own (where it is, who began it, how many answered); `Shift+C` goes to the first. What the pointer
 does has a key: `D` opens the diff from the first file, `E` unfolds the lines of a failed check, and `?` writes
 every key once.
 
 <img src="docs/pull-panel.png" width="720" alt="a pull request beside the list: why it cannot merge, its checks, review and files">
 
-<img src="docs/conversation.png" width="720" alt="C goes to the conversations on the code that are not resolved, each by its first comment">
+<img src="docs/conversation.png" width="720" alt="Shift+C goes to the conversations on the code that are not resolved, each by its first comment">
 
 <img src="docs/keys.png" width="720" alt="the card of keys: each key once, in groups">
 
@@ -103,6 +103,24 @@ GitHub would not (a conflict, a check it waits for, no right to merge) the butto
 a draft ready for review. `A` puts you on an issue or takes you off it (Assign yourself, Unassign me).
 
 <img src="docs/merge-dialog.png" width="720" alt="Merge pull request: the ways the repository allows, Squash and merge first"> <img src="docs/draft-panel.png" width="720" alt="a draft: Ready for review at the end of the merge line">
+
+### New issue and sub-issues
+
+`C`, or New issue at the end of the head (where the head has room for it; the line of keys says the key where
+not), opens a form beside the list: the repository (the folder's, the ones you made issues in last and the
+ones the list shows; or type `owner/name`), the repository's issue template if it has any (it fills the title and
+the words, and GitHub gives the labels and assignees it has), the title and the description. Assign yourself
+(on to begin with, since My issues lists the issues assigned to you, and remembered) puts the issue on your
+list at once. `⌘Enter` creates it, and the issue opens beside the list. `Esc` puts the form away and keeps
+what you wrote; `C` brings it back, and it is gone only once the issue is made. Where GitHub says no (the
+repository is archived, has issues turned off, or you may not open one) the form says why and keeps your words;
+Create sends the same draft again. Where the answer is lost, ghpen does not send it again: it looks for the
+issue among yours and says whether it was made.
+
+An issue's panel has Create sub-issue (`Shift+N`) under what it is tied to, on every issue, a closed one too:
+the same form, with the parent at the head and the repository the parent's.
+
+<img src="docs/new-issue.png" width="720" alt="New issue: the repository, its Bug report template, the title and the words, Assign yourself and Create"> <img src="docs/new-sub-issue.png" width="720" alt="Create sub-issue: the form with its parent and the parent's repository">
 
 ### Work on it
 

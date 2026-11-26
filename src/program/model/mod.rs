@@ -7,6 +7,7 @@ pub mod diff;
 pub mod groups;
 pub mod issue;
 pub mod names;
+pub mod new;
 pub mod note;
 pub mod pull;
 pub mod time;

@@ -92,9 +92,9 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "pull-panel.png");
     save(&page, &fonts, Palette::Light, "light-pull-panel.png");
-    // C goes to the conversations on the code that are not resolved.
+    // Shift+C goes to the conversations on the code that are not resolved.
     page.click("check:1")?;
-    page.press("c")?;
+    page.press("shift+c")?;
     page.advance(0.8)?;
     save(&page, &fonts, Palette::Dark, "conversation.png");
     let mut page = lists(MID, &fonts)?;
@@ -297,6 +297,44 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     })?;
     page.advance(0.5)?;
     save(&page, &fonts, Palette::Dark, "started.png");
+
+    // New issue: the form with the Bug report template and a title of its own, in a dark and a light
+    // terminal; and Create sub-issue from #224.
+    for (name, palette) in [
+        ("new-issue.png", Palette::Dark),
+        ("light-new-issue.png", Palette::Light),
+    ] {
+        let mut page = lists(BIG, &fonts)?;
+        page.press("4")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| page.says("#224"))?;
+        page.press("c")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| page.says("Template"))?;
+        page.click("new-template")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| {
+            page.says("Feature request")
+        })?;
+        page.press("down")?;
+        page.press("enter")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| {
+            page.says("What should happen")
+        })?;
+        page.press("tab")?;
+        page.type_text("Send Retry-After on 503 during a deploy")?;
+        page.advance(0.5)?;
+        save(&page, &fonts, palette, name);
+    }
+    let mut page = lists(BIG, &fonts)?;
+    page.press("4")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("#224"))?;
+    opened(&mut page, "Count 304s in the usage numbers")?;
+    page.advance(0.5)?;
+    page.click("sub-issue")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Parent"))?;
+    page.type_text("Set the limit headers in the edge rule")?;
+    page.press("tab")?;
+    page.type_text("The CDN strips the X-RateLimit headers from a 304. Set them in the edge rule too (lena, on #224).")?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "new-sub-issue.png");
 
     // The two Connect screens.
     let page = without(Mode::Missing, BIG, &fonts, "Install GitHub CLI")?;

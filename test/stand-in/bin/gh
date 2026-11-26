@@ -21,6 +21,7 @@
 #   STANDIN_WRITE=lost        a write goes out and its answer does not come back (the call times out)
 #   STANDIN_WRITE=refuse      GitHub does not take a write (it says why)
 #   STANDIN_REPO=<owner/name> what `gh repo view` says of the folder (acme/api); `none`: it is no repository
+#   STANDIN_LOOKUP=fail       the look for an issue whose answer was lost does not come back either
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 if [ "${STANDIN_GH-}" = "missing" ]; then
@@ -161,6 +162,41 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 			echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}'
 		fi
 		;;
+	NewIssue)
+		# What the form of a new issue is told of a repository: acme/api has two templates, acme/archived
+		# is archived, and one that is not here is not there.
+		owner=$(printf '%s' "$body" | sed -n 's/.*"owner":"\([^"]*\)".*/\1/p')
+		name=$(printf '%s' "$body" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+		case "$owner/$name" in
+		acme/api) printf '%s\n' '{"data":{"repository":{"id":"R_kgDOapi","nameWithOwner":"acme/api","hasIssuesEnabled":true,"isArchived":false,"issueTemplates":[{"name":"Bug report","title":"[Bug]: ","about":"Something does not work","body":"### What happens\n\n### What should happen\n\n### Steps\n"},{"name":"Feature request","title":"","about":"An idea","body":"### The idea\n"}]}}}' ;;
+		acme/web | acme/docs | acme/infra | acme/cli | bateri/ghpen) echo '{"data":{"repository":{"id":"R_kgDO'"$name"'","nameWithOwner":"'"$owner/$name"'","hasIssuesEnabled":true,"isArchived":false,"issueTemplates":[]}}}' ;;
+		acme/archived) echo '{"data":{"repository":{"id":"R_kgDOold","nameWithOwner":"acme/archived","hasIssuesEnabled":true,"isArchived":true,"issueTemplates":[]}}}' ;;
+		*) echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}' ;;
+		esac
+		;;
+	NewIssueCan) echo '{"data":{"repository":{"viewerCanCreateIssues":true}}}' ;;
+	CreatedIssues)
+		if [ "${STANDIN_LOOKUP-}" = "fail" ]; then
+			echo "gh: Post \"https://api.github.com/graphql\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)" >&2
+			exit 1
+		fi
+		echo '{"data":{"repository":{"issues":{"nodes":[]}}}}'
+		;;
+	CreateIssue | CreateSubIssue)
+		case "${STANDIN_WRITE-}" in
+		lost)
+			echo 'gh: Post "https://api.github.com/graphql": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
+			exit 1
+			;;
+		refuse)
+			echo '{"data":null,"errors":[{"type":"FORBIDDEN","message":"You do not have permission to open an issue here"}]}'
+			echo 'gh: You do not have permission to open an issue here' >&2
+			exit 1
+			;;
+		esac
+		title=$(printf '%s' "$body" | sed -n 's/.*"title":"\([^"]*\)".*/\1/p')
+		echo '{"data":{"createIssue":{"issue":{"id":"I_acme_api_301","number":301,"title":"'"$title"'","url":"https://github.com/acme/api/issues/301"}}}}'
+		;;
 	AddComment | AddReview | CloseIssue | ReopenIssue | ClosePull | ReopenPull | MergePull | ReadyPull | Assign | Unassign)
 		case "${STANDIN_WRITE-}" in
 		lost)
@@ -169,7 +205,8 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 			;;
 		refuse)
 			echo '{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Can not approve your own pull request"}]}'
-			exit 0
+			echo 'gh: Can not approve your own pull request' >&2
+			exit 1
 			;;
 		esac
 		id=$(printf '%s' "$body" | sed -n 's/.*"variables":{.*"issue":"\([^"]*\)".*/\1/p; s/.*"variables":{.*"pull":"\([^"]*\)".*/\1/p')

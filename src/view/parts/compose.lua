@@ -119,6 +119,22 @@ function compose.filled(slot)
 	return trimmed(words) ~= "" and length ~= nil and length <= compose.MOST
 end
 
+-- Whether the words are not more than are taken (none is as good as any).
+function compose.fits(slot)
+	local length = utf8.len(compose.words(slot))
+	return length ~= nil and length <= compose.MOST
+end
+
+-- `words` are what the editor of `slot` holds from now on (a template's, put where the person had written
+-- nothing): the editor is another one, which has them when it is made.
+function compose.fill(slot, words)
+	C.drafts[slot] = words
+	C.serial[slot] = (C.serial[slot] or 0) + 1
+	if C.loading == slot then
+		C.loading = nil
+	end
+end
+
 -- The words of `slot` are GitHub's now: the editor of it is another one, with nothing in it.
 function compose.reset(slot)
 	C.drafts[slot] = nil

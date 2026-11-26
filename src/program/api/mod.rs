@@ -7,6 +7,7 @@
 
 mod detail;
 mod lists;
+mod new;
 mod params;
 mod session;
 mod work;
@@ -66,6 +67,7 @@ pub fn serve(options: Options, session: &Arc<Session>) -> Options {
     let options = session::calls(options, session);
     let options = detail::calls(options, session);
     let options = write::calls(options, session);
+    let options = new::calls(options, session);
     let options = work::calls(options, session);
     lists::topic(options, session)
 }

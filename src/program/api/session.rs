@@ -38,6 +38,16 @@ struct Boot {
     list: Option<String>,
     /// What the last agent was started with, for the form of Work on.
     work: WorkPrefs,
+    /// What the last issue was made with, for the form of a new one.
+    new: NewPrefs,
+}
+
+#[derive(Serialize)]
+struct NewPrefs {
+    /// The repositories of the last issues, the latest first.
+    repos: Vec<String>,
+    /// Whether the last was assigned to the person; `null` until one was made.
+    assign: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -68,6 +78,10 @@ fn boot(session: &Session, _: Nothing) -> Result<Boot, Failure> {
             agent: kept.agent,
             folder: kept.folder,
             place: kept.place,
+        },
+        new: NewPrefs {
+            repos: kept.repos,
+            assign: kept.assign,
         },
     })
 }

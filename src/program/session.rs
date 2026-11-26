@@ -19,6 +19,7 @@ use crate::github::{Client, Problem, queries};
 use crate::model::detail::{DiscussionDetail, IssueDetail, PullDetail};
 use crate::model::diff::FileDiff;
 use crate::model::issue::Issue;
+use crate::model::new::{Created, Options as NewOptions};
 use crate::model::note::Note;
 use crate::model::pull::{Checks, Pull};
 use crate::model::time;
@@ -41,6 +42,10 @@ pub const INBOX_EVERY: Duration = Duration::from_secs(60);
 
 /// How many of the checks that ended are kept to tell the page, the last.
 const FINISHED_KEPT: usize = 5;
+
+/// How far before a new issue was sent GitHub is looked at for it, where the answer was lost, seconds:
+/// the person's clock and GitHub's are not the same.
+const LOOK_BACK_SECONDS: u64 = 30;
 
 /// The days a merged or closed pull request stays in My pull requests.
 pub const LATELY_DAYS: i64 = 14;
@@ -691,28 +696,135 @@ impl Session {
     pub fn write(&self, write: &Write<'_>, change: Option<Change>) -> Result<(), WriteError> {
         match self.shared.client.write(write) {
             Ok(()) => {
-                if let Some(change) = change {
-                    let at = (self.shared.clock)();
-                    let mut state = self.state();
-                    // (What is being asked for now was asked before it: it is asked for once more.)
-                    if matches!(
-                        change,
-                        Change::NoteRead { .. } | Change::NoteDone { .. } | Change::AllRead { .. }
-                    ) {
-                        state.inbox_stale |= state.inbox.loading;
-                    }
-                    expect::apply(&mut state, &change);
-                    state.expected.push(Expected { change, at });
-                    state.generation += 1;
-                }
-                self.shared.changed.notify_all();
+                self.made(change);
                 Ok(())
             }
-            Err(Failed::Bad(words)) => Err(WriteError::Bad(words)),
-            Err(Failed::Lost(words)) => Err(WriteError::Lost(words)),
-            Err(Failed::Refused(problem)) => Err(WriteError::Refused(
-                self.noted::<()>(Err(problem)).err().unwrap_or_default(),
-            )),
+            Err(failed) => Err(self.unmade(failed)),
+        }
+    }
+
+    /// A write that was made: what the lists are to show of it is put on what is held at once and kept
+    /// until GitHub's lists say the same.
+    fn made(&self, change: Option<Change>) {
+        if let Some(change) = change {
+            let at = (self.shared.clock)();
+            let mut state = self.state();
+            // (What is being asked for now was asked before it: it is asked for once more.)
+            if matches!(
+                change,
+                Change::NoteRead { .. } | Change::NoteDone { .. } | Change::AllRead { .. }
+            ) {
+                state.inbox_stale |= state.inbox.loading;
+            }
+            expect::apply(&mut state, &change);
+            state.expected.push(Expected { change, at });
+            state.generation += 1;
+        }
+        self.shared.changed.notify_all();
+    }
+
+    fn unmade(&self, failed: Failed) -> WriteError {
+        match failed {
+            Failed::Bad(words) => WriteError::Bad(words),
+            Failed::Lost(words) => WriteError::Lost(words),
+            Failed::Refused(problem) => {
+                WriteError::Refused(self.noted::<()>(Err(problem)).err().unwrap_or_default())
+            }
+        }
+    }
+
+    /// What the form of a new issue is told of `repo` (`owner/name`).
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn new_options(&self, repo: &str) -> Result<NewOptions, String> {
+        let answer = self.shared.client.new_issue_options(repo, &|| false);
+        self.noted(answer)
+    }
+
+    /// Makes the issue `write` is (`Write::CreateIssue`), once. Where the answer is lost, GitHub is
+    /// asked for the issues the person opened in `repo` since a little before it was sent: where one has
+    /// the title it was made, and is told as made; where none has it, it was not, and the person may send
+    /// it again; where that cannot be asked, nothing is known and the write is `Lost`. A made issue is
+    /// put on the person's list where it is theirs (`assigned`).
+    ///
+    /// # Errors
+    ///
+    /// Why it was not made, or that it may have been.
+    pub fn create_issue(
+        &self,
+        repo: &str,
+        write: &Write<'_>,
+        title: &str,
+        assigned: bool,
+    ) -> Result<Created, WriteError> {
+        let since = time::moment_of((self.shared.clock)().saturating_sub(LOOK_BACK_SECONDS));
+        let created = match self.shared.client.send(write) {
+            Ok(data) => match crate::github::create::read_created(&data) {
+                Some(created) => created,
+                // (GitHub took it, and what it answered is not read: the issue is there, and where it
+                // is not found it is not said to be a no.)
+                None => self.look_for(
+                    repo,
+                    &since,
+                    title,
+                    "GitHub answered with something that is not the issue it made",
+                    true,
+                )?,
+            },
+            Err(Failed::Lost(words)) => self.look_for(repo, &since, title, &words, false)?,
+            Err(failed) => return Err(self.unmade(failed)),
+        };
+        if assigned {
+            // (The repository as GitHub spells it, which the person may not have typed.)
+            let repo =
+                crate::github::create::repo_of(&created.url).unwrap_or_else(|| repo.to_owned());
+            self.made(Some(Change::Assigned {
+                issue: Issue {
+                    node_id: created.id.clone(),
+                    repo,
+                    number: created.number,
+                    title: created.title.clone(),
+                    url: created.url.clone(),
+                    updated_at: time::moment_of((self.shared.clock)()),
+                    closed: false,
+                    labels: Vec::new(),
+                    status: None,
+                },
+            }));
+        }
+        Ok(created)
+    }
+
+    /// Where the answer to a new issue was lost: whether it is among the issues the person opened.
+    /// `answered` is where GitHub did answer, with what could not be read: not finding the issue is not
+    /// a no then.
+    fn look_for(
+        &self,
+        repo: &str,
+        since: &str,
+        title: &str,
+        lost: &str,
+        answered: bool,
+    ) -> Result<Created, WriteError> {
+        let may = format!(
+            "{lost}. It may have been made: look at the repository's issues before pressing Create again"
+        );
+        let Some(login) = self.state().login.clone() else {
+            return Err(WriteError::Lost(may));
+        };
+        match self
+            .shared
+            .client
+            .find_created(repo, &login, since, title, &|| false)
+        {
+            Ok(Some(created)) => Ok(created),
+            Ok(None) if answered => Err(WriteError::Lost(may)),
+            Ok(None) => Err(WriteError::Refused(format!(
+                "{lost}. GitHub does not have the issue: it was not made, and Create can be pressed again"
+            ))),
+            Err(_) => Err(WriteError::Lost(may)),
         }
     }
 

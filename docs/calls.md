@@ -18,7 +18,7 @@ an error are for the person and never hold a login: ghpen holds none.
 holds no key and never asks `gh` for one. The program runs `gh` with no shell, its arguments a list, and a
 GraphQL body on its stdin. Every question is a read, but for the writes below (`mark_read`, `done`,
 `mark_all_read`, `comment`, `review`, `close_issue`, `reopen_issue`, `close_pull`, `reopen_pull`,
-`ready_pull`, `merge_pull`, `assign_me`, `unassign_me`): they are all that ghpen ever writes to
+`ready_pull`, `merge_pull`, `assign_me`, `unassign_me`, `create_issue`): they are all that ghpen ever writes to
 GitHub, they go out through one door (`github/write.rs`), each is sent once and never again by itself,
 and a write whose answer was lost (`may-have-been-sent`) is not sent again either. A write that was made
 is kept as what the lists are to show of it, and put on every list that comes until GitHub's own says
@@ -35,7 +35,9 @@ Result: `version` (ghpen's), `gh` (`present` or `missing`: whether `gh` is in th
 (ghpen runs in a pane of bateri, where a pane can be made), `noPane` (why a pane cannot be made here,
 or `null`), `panel` (how wide the person last left what stands beside the list, points, or `null`) and
 `list` (the list the person last looked at, or `null`) and `work` (what the last start chose, for the form
-of Work on: `agent`, `folder`, `place`, each `null` until one was started).
+of Work on: `agent`, `folder`, `place`, each `null` until one was started) and `new` (what the last issue made
+chose, for the form of a new one: `repos`, the repositories it was made in, `owner/name`, the latest first, at
+most eight, and `assign`, whether it was assigned to the person, `null` until one was made).
 
 ### `view`
 
@@ -180,8 +182,33 @@ own setting.
 
 Put the person themselves on an issue (`addAssigneesToAssignable`) and take them off it
 (`removeAssigneesFromAssignable`). The page names no one else: the person's id is the program's. Params:
-`id`, `repo`, `number`, and for `assign_me` `title` and `url` (to show the issue in My issues at once).
+`id`, `repo`, `number`, and for `assign_me` `title`, `url` and `closed` (default `false`; to show the issue in My issues
+at once, in its Closed group where it is closed).
 Result: `{ ok: true }`. An issue the person is taken off leaves My issues.
+
+### `new_options`, `create_issue`
+
+A new issue. `new_options` tells the form what a repository says of itself (two questions of GitHub: the
+repository and whether the person may open an issue there; the second is optional, and a repository that
+does not say it leaves the choice to GitHub's answer to the write). Params: `repo` (`owner/name`). Result:
+`repo`, `id` (GitHub's id of the repository, which `create_issue` is told), `whyNot` (why no issue can be made
+there: the repository is archived, has issues turned off, or the person may not; or `null`) and `templates`
+(the repository's Markdown issue templates: `name`, `title` (what the title begins with), `about`, `body`).
+A repository that is not there, or that the person cannot see, is `unavailable` with GitHub's words.
+
+`create_issue` makes the issue (`createIssue`), once. Params: `repo`, `repoId` (`id` of `new_options`), `title`
+(one line, up to 256 characters), `body` (what the person wrote; may be empty), `assign` (whether the person
+themselves is put on it: the program names them, the page does not), `template` (the name of one of the
+templates: GitHub gives the labels and assignees it has; the page fills the title and the body) and `parent`
+(the `nodeId` of the issue it is to be under: the repository is the parent's). Result: `id`, `repo`, `number`,
+`title`, `url` of the issue made. Where it was assigned, it is in My issues at once (as every write is shown, see
+above). GitHub not taking it is `unavailable` with its words; the title, the words and the choices stay in the
+form, and Create sends the same draft again. Where the answer was lost the program does not send it again but
+looks: GitHub is asked for the issues the person opened in the repository since a little before it was sent.
+Where one has the title it was made (the result is as above); where none has it, it was not, and the call is
+`unavailable` (Create can be pressed again); where the look fails too the call is `may-have-been-sent` and the
+words stay (a title that another issue of the same person and the same minute shares is taken for it: the
+person looks).
 
 ### `work_options`
 

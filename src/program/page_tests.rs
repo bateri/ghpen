@@ -210,10 +210,16 @@ pub(crate) struct Canned {
     ended_of: Mutex<Vec<u64>>,
     /// My pull requests are not answered while this is set: a list that takes a while.
     held: std::sync::atomic::AtomicBool,
-    /// What the writes that were made did: the lists show it from then on (GitHub's own do) ...
+    /// What the writes that were made did: the lists show it from then on (GitHub's own do).
     did: Mutex<Vec<Did>>,
-    /// ... unless the index of its searches is behind: then the answers go on saying what they said.
+    /// The index of its searches may be behind: then the answers go on saying what they said.
     stale: std::sync::atomic::AtomicBool,
+    /// The issues that were made (`(owner/name, title, number, assigned)`), the newest last.
+    created: Mutex<Vec<(String, String, u64, bool)>>,
+    /// A new issue whose answer is lost has been made all the same, and the look for it finds it.
+    lost_made: std::sync::atomic::AtomicBool,
+    /// The look for an issue whose answer was lost does not come back.
+    lookup_fails: std::sync::atomic::AtomicBool,
 }
 
 impl Canned {
@@ -229,7 +235,102 @@ impl Canned {
             held: std::sync::atomic::AtomicBool::new(false),
             did: Mutex::new(Vec::new()),
             stale: std::sync::atomic::AtomicBool::new(false),
+            created: Mutex::new(Vec::new()),
+            lost_made: std::sync::atomic::AtomicBool::new(false),
+            lookup_fails: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// From now on a new issue whose answer is lost was made all the same.
+    pub(crate) fn lost_but_made(&self) {
+        self.lost_made
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on the look for an issue whose answer was lost fails too.
+    pub(crate) fn lookup_fails(&self) {
+        self.lookup_fails
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The issues that were made, as `(owner/name, title, number, assigned)`.
+    pub(crate) fn created(&self) -> Vec<(String, String, u64, bool)> {
+        self.created
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// An issue is made in the repository the call names: its number, and where it is.
+    fn make_issue(&self, call: &Call<'_>) -> u64 {
+        let body: serde_json::Value = call
+            .stdin
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        let variables = &body["variables"];
+        let repo = match variables["repo"].as_str() {
+            Some("R_kgDOapi") => "acme/api",
+            Some("R_kgDOweb") => "acme/web",
+            _ => "acme/other",
+        };
+        let mut made = self.created.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = 301 + made.len() as u64;
+        made.push((
+            repo.to_owned(),
+            variables["title"].as_str().unwrap_or_default().to_owned(),
+            number,
+            variables["assignees"]
+                .as_array()
+                .is_some_and(|people| !people.is_empty()),
+        ));
+        number
+    }
+
+    /// The detail of an issue that was made: the fixture of #301 with the number and the title of it.
+    fn made_detail(&self, call: &Call<'_>) -> Option<String> {
+        let body: serde_json::Value = serde_json::from_str(call.stdin?).ok()?;
+        let number = body["variables"]["number"].as_u64()?;
+        let made = self.created();
+        let (_, title, _, _) = made.iter().find(|(_, _, each, _)| *each == number)?;
+        let path = format!(
+            "{}/test/stand-in/issues/acme-api-301.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut data: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        let issue = &mut data["data"]["repository"]["issue"];
+        issue["number"] = number.into();
+        issue["title"] = title.clone().into();
+        issue["id"] = format!("I_made_{number}").into();
+        issue["url"] = format!("https://github.com/acme/api/issues/{number}").into();
+        Some(data.to_string())
+    }
+
+    /// My issues, with the ones made and assigned to the person in them (not while the index is behind).
+    fn my_issues(&self) -> String {
+        let text = self.now(MY_ISSUES);
+        if self.stale.load(std::sync::atomic::Ordering::SeqCst) {
+            return text;
+        }
+        let made = self.created();
+        let Ok(mut data) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return text;
+        };
+        if let Some(nodes) = data["data"]["search"]["nodes"].as_array_mut() {
+            for (repo, title, number, assigned) in made.iter().filter(|each| each.3) {
+                let _ = assigned;
+                nodes.insert(
+                    0,
+                    serde_json::json!({
+                        "id": format!("I_made_{number}"), "number": number, "title": title,
+                        "url": format!("https://github.com/{repo}/issues/{number}"),
+                        "updatedAt": "2026-11-26T10:00:00Z", "closed": false,
+                        "repository": { "nameWithOwner": repo }, "labels": { "nodes": [] }, "status": null
+                    }),
+                );
+            }
+        }
+        data.to_string()
     }
 
     /// From now on the answers do not show what the writes did: the index of GitHub's searches is behind.
@@ -536,7 +637,9 @@ impl Gh for Canned {
                 "Viewer" => VIEWER,
                 "MyPulls" | "MyOpen" => &ended,
                 "ReviewPulls" => REVIEW_PULLS,
-                "MyIssues" => MY_ISSUES,
+                "MyIssues" => {
+                    return ran(true, &self.my_issues(), "");
+                }
                 "SearchPulls" => SEARCH_PULLS,
                 "SearchIssues" => SEARCH_ISSUES,
                 "AddComment" | "AddReview" | "CloseIssue" | "ReopenIssue" | "ClosePull"
@@ -558,9 +661,127 @@ impl Gh for Canned {
                         }
                         Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
                         Writes::Refused => ran(
-                            true,
+                            false,
                             r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Can not approve your own pull request"}]}"#,
+                            "gh: Can not approve your own pull request\n",
+                        ),
+                    };
+                }
+                "NewIssue" => {
+                    let body: serde_json::Value = call
+                        .stdin
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .unwrap_or_default();
+                    let repo = format!(
+                        "{}/{}",
+                        body["variables"]["owner"].as_str().unwrap_or_default(),
+                        body["variables"]["name"].as_str().unwrap_or_default()
+                    );
+                    let said = match repo.as_str() {
+                        "acme/api" => {
+                            r####"{"data":{"repository":{"id":"R_kgDOapi","nameWithOwner":"acme/api","hasIssuesEnabled":true,"isArchived":false,"issueTemplates":[{"name":"Bug report","title":"[Bug]: ","about":"Something does not work","body":"### What happens\n\n### What should happen\n\n### Steps\n"},{"name":"Feature request","title":"","about":"An idea","body":"### The idea\n"}]}}}"####
+                        }
+                        "acme/web" => {
+                            r#"{"data":{"repository":{"id":"R_kgDOweb","nameWithOwner":"acme/web","hasIssuesEnabled":true,"isArchived":false,"issueTemplates":[]}}}"#
+                        }
+                        "acme/archived" => {
+                            r#"{"data":{"repository":{"id":"R_kgDOold","nameWithOwner":"acme/archived","hasIssuesEnabled":true,"isArchived":true,"issueTemplates":[]}}}"#
+                        }
+                        _ => {
+                            r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}"#
+                        }
+                    };
+                    return ran(true, said, "");
+                }
+                "NewIssueCan" => {
+                    // (acme/web does not say, as a repository whose schema does not: the form goes on.)
+                    let web = call.stdin.is_some_and(|text| text.contains("\"web\""));
+                    return if web {
+                        ran(
+                            false,
                             "",
+                            "gh: Field 'viewerCanCreateIssues' doesn't exist\n",
+                        )
+                    } else {
+                        ran(
+                            true,
+                            r#"{"data":{"repository":{"viewerCanCreateIssues":true}}}"#,
+                            "",
+                        )
+                    };
+                }
+                "CreatedIssues" => {
+                    if self.lookup_fails.load(std::sync::atomic::Ordering::SeqCst) {
+                        return ran(
+                            false,
+                            "",
+                            "gh: Something went wrong on GitHub's side (HTTP 502)\n",
+                        );
+                    }
+                    // (What is asked: the repository, the person, and since when; the issues are the ones made
+                    // there, by that person, as of then.)
+                    let body: serde_json::Value = call
+                        .stdin
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .unwrap_or_default();
+                    let asked = &body["variables"];
+                    let repo_asked = format!(
+                        "{}/{}",
+                        asked["owner"].as_str().unwrap_or_default(),
+                        asked["name"].as_str().unwrap_or_default()
+                    );
+                    let since = asked["since"].as_str().unwrap_or_default();
+                    let login = asked["login"].as_str().unwrap_or_default();
+                    let nodes: Vec<serde_json::Value> = if login.is_empty() || since.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.created()
+                            .iter()
+                            .rev()
+                            .filter(|(repo, ..)| *repo == repo_asked)
+                            .map(|(repo, title, number, _)| {
+                                serde_json::json!({
+                                    "id": format!("I_made_{number}"), "number": number, "title": title,
+                                    "url": format!("https://github.com/{repo}/issues/{number}"),
+                                    "createdAt": since
+                                })
+                            })
+                            .collect()
+                    };
+                    return ran(
+                        true,
+                        &serde_json::json!({ "data": { "repository": { "issues": { "nodes": nodes } } } })
+                            .to_string(),
+                        "",
+                    );
+                }
+                "CreateIssue" | "CreateSubIssue" => {
+                    let writes = *self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+                    return match writes {
+                        Writes::Made | Writes::ClosingRefused => {
+                            let number = self.make_issue(call);
+                            let made = self.created();
+                            let title = &made[made.len() - 1].1;
+                            ran(
+                                true,
+                                &serde_json::json!({ "data": { "createIssue": { "issue": {
+                                    "id": format!("I_made_{number}"), "number": number, "title": title,
+                                    "url": format!("https://github.com/acme/api/issues/{number}")
+                                } } } })
+                                .to_string(),
+                                "",
+                            )
+                        }
+                        Writes::Lost => {
+                            if self.lost_made.load(std::sync::atomic::Ordering::SeqCst) {
+                                self.make_issue(call);
+                            }
+                            Err(io::Error::new(io::ErrorKind::TimedOut, "slow"))
+                        }
+                        Writes::Refused => ran(
+                            false,
+                            r#"{"data":null,"errors":[{"type":"FORBIDDEN","message":"You do not have permission to open an issue here"}]}"#,
+                            "gh: You do not have permission to open an issue here\n",
                         ),
                     };
                 }
@@ -588,6 +809,11 @@ impl Gh for Canned {
                         "DiscussionDetail" => ("discussions", ""),
                         _ => ("issues", ".links"),
                     };
+                    if operation == "IssueDetail"
+                        && let Some(text) = self.made_detail(call)
+                    {
+                        return ran(true, &text, "");
+                    }
                     return match Self::item(call, folder, ending) {
                         Some(text) => ran(true, &self.now(&text), ""),
                         None => ran(
@@ -1450,14 +1676,14 @@ fn a_review_asked_of_the_person_says_what_it_waits_for_and_names_them_as_you() {
 
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
-fn the_conversations_on_the_code_are_blocks_and_c_goes_to_the_first_of_them() {
+fn the_conversations_on_the_code_are_blocks_and_shift_c_goes_to_the_first_of_them() {
     let (_gh, _session, mut page) = open_lists(WIDE);
     open_panel(&mut page, "#231", "Blocked: 1 check failing");
     // Out of view to begin with: the conversation is at the end of the panel.
     let before = page.bounds("panel-thread").expect("the first block");
     let scroll = page.bounds("panel-scroll").expect("the box that scrolls");
     assert!(before.y > scroll.y + scroll.h, "{before:?} {scroll:?}");
-    page.press("c").expect("c");
+    page.press("shift+c").expect("shift and c");
     page.wait_for(WITHIN, |page| {
         page.says("This 600 should come from the plan, not a constant.")
     })
@@ -3572,4 +3798,396 @@ fn a_line_runs_along_the_top_while_the_lists_are_asked_again_and_leaves_with_the
     gh.hold(false);
     page.wait_for(WITHIN, |page| page.bounds("refreshing").is_none())
         .unwrap_or_else(|why| panic!("the line leaves: {why:?}: {}", said(&page)));
+}
+
+// --- A new issue ------------------------------------------------------------------------------------------
+
+/// The page on My issues with the form of a new issue open and what the repository says come.
+fn open_new_form() -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_lists(WIDE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    page.press("c").expect("c");
+    page.wait_for(WITHIN, |page| {
+        page.bounds("new-form").is_some() && page.says("Template")
+    })
+    .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    (gh, session, page)
+}
+
+/// The name of the field of the title of a new issue.
+const TITLE: &str = "new-title/field";
+
+/// Whether the form of a new issue is on the page.
+fn form_is_open(page: &Page) -> bool {
+    page.bounds("new-form").is_some()
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn c_opens_the_form_with_the_folders_repository_and_create_makes_the_issue_once_and_opens_it() {
+    let (gh, _session, mut page) = open_new_form();
+    // The repository is the folder's; its templates are there; no title yet, so no Create.
+    for words in [
+        "Repository",
+        "acme/api",
+        "Template",
+        "Blank issue",
+        "Title",
+        "Assign yourself",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    assert!(!pressable(&page, "new-create"), "{}", said(&page));
+    assert_eq!(gh.times("NewIssue"), 1);
+    assert_eq!(gh.times("NewIssueCan"), 1);
+    // The keyboard is in the title: the words go to it, and Tab goes on to the description.
+    page.type_text("Send Retry-After on 503")
+        .expect("the title");
+    page.wait_for(WITHIN, |page| pressable(page, "new-create"))
+        .unwrap_or_else(|why| panic!("Create is there: {why:?}: {}", said(&page)));
+    page.press("tab").expect("tab");
+    page.type_text("A deploy's 503 has no header.")
+        .expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("CreateIssue") == 1)
+        .unwrap_or_else(|why| panic!("one creating: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "CreateIssue", 0);
+    assert_eq!(sent["repo"], "R_kgDOapi");
+    assert_eq!(sent["title"], "Send Retry-After on 503");
+    assert_eq!(sent["body"], "A deploy's 503 has no header.");
+    // The issue is the person's (the box was on): the person's own id, and no template.
+    assert_eq!(sent["assignees"], serde_json::json!(["U_kgDOada"]));
+    assert!(sent["template"].is_null(), "{sent}");
+    assert!(sent.get("parent").is_none(), "{sent}");
+    // The issue is open beside the list, the form is gone, and the issue is in My issues.
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #301")
+    })
+    .unwrap_or_else(|why| panic!("the issue is open: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        said(page).contains("api|#301|Send Retry-After on 503")
+    })
+    .unwrap_or_else(|why| panic!("it is in My issues: {why:?}: {}", said(&page)));
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("CreateIssue"), 1);
+    // What the program told is kept for the next form, and the draft is gone.
+    page.press("escape").expect("escape");
+    page.press("c").expect("c");
+    page.wait_for(WITHIN, form_is_open).expect("the form again");
+    page.wait_for(WITHIN, |page| page.says("Template"))
+        .expect("what the repository says");
+    assert!(!pressable(&page, "new-create"), "no title: {}", said(&page));
+    assert_eq!(gh.times("CreateIssue"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn esc_puts_the_form_away_with_its_draft_and_c_brings_it_back_as_it_was() {
+    let (gh, _session, mut page) = open_new_form();
+    page.type_text("Draft of a title").expect("the title");
+    page.press("tab").expect("tab");
+    page.type_text("Words of the draft").expect("the words");
+    // Esc: the form goes, and the list has the keys again.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !form_is_open(page))
+        .unwrap_or_else(|why| panic!("the form is gone: {why:?}: {}", said(&page)));
+    assert!(!page.says("Draft of a title"), "{}", said(&page));
+    assert_eq!(gh.times("CreateIssue"), 0);
+    page.press("c").expect("c");
+    page.wait_for(WITHIN, |page| {
+        form_is_open(page) && page.field(TITLE) == Some("Draft of a title")
+    })
+    .unwrap_or_else(|why| panic!("the draft is back: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-new-0").as_deref() == Some("Words of the draft")
+    })
+    .unwrap_or_else(|why| panic!("the words are back: {why:?}: {}", said(&page)));
+    // The button of the head and its key are the same: the key is not written twice.
+    assert!(!pressable(&page, "new-issue"), "dim while the form is open");
+    assert_eq!(gh.times("CreateIssue"), 0);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_template_fills_the_title_and_the_words_and_is_sent_by_its_name_and_the_box_can_be_left_off() {
+    let (gh, _session, mut page) = open_new_form();
+    page.click("new-template").expect("the template is pressed");
+    page.wait_for(WITHIN, |page| page.says("Feature request"))
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    assert!(page.says("Something does not work"), "{}", said(&page));
+    page.press("down").expect("down");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        page.field(TITLE) == Some("[Bug]: ") && page.says("What should happen")
+    })
+    .unwrap_or_else(|why| panic!("the template is in: {why:?}: {}", said(&page)));
+    // A title of the person's after the template's, the box off, and the issue is made.
+    page.press("tab").expect("tab");
+    page.type_text("503 has no Retry-After").expect("the title");
+    page.wait_for(WITHIN, |page| {
+        page.field(TITLE)
+            .is_some_and(|title| title.contains("Retry-After"))
+    })
+    .unwrap_or_else(|why| panic!("the title: {why:?}: {:?}", page.field(TITLE)));
+    page.click("new-assign").expect("the box");
+    page.wait_for(WITHIN, |page| pressable(page, "new-create"))
+        .expect("Create is there");
+    page.click("new-create").expect("Create");
+    page.wait_for(WITHIN, |_| gh.times("CreateIssue") == 1)
+        .unwrap_or_else(|why| panic!("one creating: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "CreateIssue", 0);
+    assert_eq!(sent["template"], "Bug report");
+    assert_eq!(sent["assignees"], serde_json::json!([]));
+    assert!(
+        sent["title"]
+            .as_str()
+            .is_some_and(|title| title.starts_with("[Bug]:") && title.ends_with("Retry-After")),
+        "{sent}"
+    );
+    assert!(
+        sent["body"]
+            .as_str()
+            .is_some_and(|body| body.contains("### What should happen")),
+        "{sent}"
+    );
+    // Not the person's: it is not in My issues (the issue is open beside it).
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #301")
+    })
+    .expect("the issue is open");
+    page.advance(0.6).expect("a moment");
+    assert!(!said(&page).contains("api|#301|"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_repository_is_chosen_from_the_menu_or_typed_and_what_it_says_of_itself_is_asked_for_each() {
+    let (gh, _session, mut page) = open_new_form();
+    page.click("new-repo").expect("the repository is pressed");
+    // The ones the list shows, with the folder's first.
+    page.wait_for(WITHIN, |page| {
+        page.says("this folder") && page.says("acme/web")
+    })
+    .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    page.type_text("acme/web").expect("the words");
+    page.press("enter").expect("enter");
+    // acme/web has no template (and does not say whether the person may: the form goes on).
+    page.wait_for(WITHIN, |_| gh.times("NewIssue") == 2)
+        .unwrap_or_else(|why| panic!("asked again: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        !page.says("Template") && page.says("acme/web")
+    })
+    .unwrap_or_else(|why| panic!("no template: {why:?}: {}", said(&page)));
+    page.type_text("x").ok();
+    page.press("tab").expect("tab");
+    page.press("tab").expect("tab");
+    // A name that is typed and is not among them is offered, and a repository that is not there says so.
+    // (The button is a command of the palette as well.)
+    page.press("cmd+k").expect("the palette");
+    page.wait_for(WITHIN, |page| page.says("Do it"))
+        .unwrap_or_else(|why| panic!("the palette: {why:?}: {}", said(&page)));
+    page.type_text("repository of the issue")
+        .expect("the words");
+    page.wait_for(WITHIN, |page| {
+        page.says("Go to the repository of the issue")
+    })
+    .unwrap_or_else(|why| panic!("its row: {why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| !page.says("Do it"))
+        .unwrap_or_else(|why| panic!("the palette is gone: {why:?}: {}", said(&page)));
+    // The keyboard is on the button, and Enter opens its menu.
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("acme/docs"))
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    page.type_text("acme/nowhere").expect("the words");
+    page.wait_for(WITHIN, |page| page.says("use this one"))
+        .unwrap_or_else(|why| panic!("the typed name: {why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("no such repository"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    assert!(!pressable(&page, "new-create"));
+    // An archived one says so, and Create is not there.
+    page.click("new-repo").expect("the repository is pressed");
+    page.wait_for(WITHIN, |page| page.says("acme/docs"))
+        .expect("the menu");
+    page.type_text("acme/archived").expect("the words");
+    page.wait_for(WITHIN, |page| page.says("use this one"))
+        .expect("the typed name");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("This repository is archived"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.type_text("Title").ok();
+    assert!(!pressable(&page, "new-create"));
+    assert_eq!(gh.times("CreateIssue"), 0);
+}
+
+/// Fills the title and the words of the form that is open, and presses Create.
+fn write_and_create(page: &mut Page, title: &str, words: &str) {
+    page.type_text(title).expect("the title");
+    page.press("tab").expect("tab");
+    page.type_text(words).expect("the words");
+    page.wait_for(WITHIN, |page| pressable(page, "new-create"))
+        .unwrap_or_else(|why| panic!("Create is there: {why:?}: {}", said(page)));
+    page.press("mod+enter").expect("command and enter");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_issue_github_does_not_take_says_why_keeps_the_draft_and_create_sends_the_same_draft_again() {
+    let (gh, _session, mut page) = open_new_form();
+    gh.set_writes(Writes::Refused);
+    write_and_create(&mut page, "Needs a look", "Words of it");
+    page.wait_for(WITHIN, |page| page.says("You do not have permission"))
+        .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&page)));
+    page.advance(0.6).expect("a moment");
+    // Nothing is sent again by itself; the form has all it had.
+    assert_eq!(gh.times("CreateIssue"), 1);
+    assert!(form_is_open(&page));
+    assert_eq!(page.field(TITLE), Some("Needs a look"));
+    assert_eq!(
+        page.editor_text("compose-new-0").as_deref(),
+        Some("Words of it")
+    );
+    assert!(pressable(&page, "new-create"));
+    gh.set_writes(Writes::Made);
+    page.click("new-create").expect("Create");
+    page.wait_for(WITHIN, |_| gh.times("CreateIssue") == 2)
+        .unwrap_or_else(|why| panic!("the second: {why:?}: {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "CreateIssue", 0),
+        sent_variables(&gh, "CreateIssue", 1)
+    );
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #301")
+    })
+    .unwrap_or_else(|why| panic!("the issue is open: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn where_the_answer_is_lost_the_program_looks_for_the_issue_and_the_page_says_what_it_found() {
+    // It was made: the look finds it, and it is told as made, once.
+    let (gh, _session, mut page) = open_new_form();
+    gh.set_writes(Writes::Lost);
+    gh.lost_but_made();
+    write_and_create(&mut page, "Found again", "Words");
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #301")
+    })
+    .unwrap_or_else(|why| panic!("it is open as made: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("CreateIssue"), 1);
+    assert_eq!(gh.times("CreatedIssues"), 1);
+    // It was not made: the look finds nothing, the draft stays, and Create can be pressed again.
+    let (gh, _session, mut page) = open_new_form();
+    gh.set_writes(Writes::Lost);
+    write_and_create(&mut page, "Not made", "Words");
+    page.wait_for(WITHIN, |page| page.says("does not have the"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("CreateIssue"), 1);
+    assert_eq!(gh.times("CreatedIssues"), 1);
+    assert!(form_is_open(&page));
+    assert_eq!(page.field(TITLE), Some("Not made"));
+    gh.set_writes(Writes::Made);
+    page.click("new-create").expect("Create");
+    page.wait_for(WITHIN, |_| gh.times("CreateIssue") == 2)
+        .unwrap_or_else(|why| panic!("the second: {why:?}: {}", said(&page)));
+    // The look fails too: nothing is known, the words say so, and nothing is sent again.
+    let (gh, _session, mut page) = open_new_form();
+    gh.set_writes(Writes::Lost);
+    gh.lookup_fails();
+    write_and_create(&mut page, "Maybe made", "Words");
+    page.wait_for(WITHIN, |page| page.says("It may have been"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("CreateIssue"), 1);
+    assert_eq!(gh.times("CreatedIssues"), 1);
+    assert!(form_is_open(&page));
+    assert_eq!(page.field(TITLE), Some("Maybe made"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn create_sub_issue_opens_the_form_under_its_parent_and_sends_the_parent_and_esc_goes_back_to_the_issue()
+ {
+    let (gh, _session, mut page) = open_issue_224();
+    // The button is at the end of what the issue is tied to; its key does the same.
+    assert!(pressable(&page, "sub-issue"), "{}", said(&page));
+    page.click("sub-issue").expect("Create sub-issue");
+    page.wait_for(WITHIN, |page| {
+        page.bounds("new-form").is_some() && page.says("Parent")
+    })
+    .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    // The parent is named, and the repository is its: words, not a menu.
+    assert!(page.says("#224"), "{}", said(&page));
+    assert!(
+        page.says("Rate limit headers are missing on 304"),
+        "{}",
+        said(&page)
+    );
+    assert!(!pressable(&page, "new-repo"), "{}", said(&page));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #224")
+    })
+    .unwrap_or_else(|why| panic!("back at the issue: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("CreateIssue") + gh.times("CreateSubIssue"), 0);
+    // The key, and the draft the Esc kept (the parent is asked for again, not the repository's choice).
+    page.press("shift+n").expect("shift and n");
+    page.wait_for(WITHIN, |page| {
+        page.bounds("new-form").is_some() && page.says("Parent")
+    })
+    .unwrap_or_else(|why| panic!("the form by its key: {why:?}: {}", said(&page)));
+    write_and_create(
+        &mut page,
+        "Set the limit headers in the edge rule",
+        "The CDN strips them.",
+    );
+    page.wait_for(WITHIN, |_| gh.times("CreateSubIssue") == 1)
+        .unwrap_or_else(|why| panic!("one sub-issue: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("CreateIssue"), 0);
+    let sent = sent_variables(&gh, "CreateSubIssue", 0);
+    assert_eq!(sent["parent"], "I_acme_api_224");
+    assert_eq!(sent["repo"], "R_kgDOapi");
+    assert_eq!(sent["title"], "Set the limit headers in the edge rule");
+    page.wait_for(WITHIN, |page| {
+        !form_is_open(page) && page.says("acme/api #301")
+    })
+    .unwrap_or_else(|why| panic!("the sub-issue is open: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_head_has_the_button_where_it_has_room_and_the_line_of_keys_where_it_has_not_and_a_narrow_pane_gives_the_form_all_of_it()
+ {
+    // Wide: the button is at the end of the head, and the key is not on the line of keys as well.
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.wait_for(WITHIN, |page| page.says("#231"))
+        .expect("the lists are there");
+    assert!(pressable(&page, "new-issue"), "{}", said(&page));
+    assert!(!said(&page).contains("new issue"), "{}", said(&page));
+    page.click("new-issue").expect("New issue");
+    page.wait_for(WITHIN, form_is_open)
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    // The button is dim while the form is open.
+    assert!(!pressable(&page, "new-issue"), "{}", said(&page));
+    page.press("escape").expect("escape");
+    // Narrow: the key is on the line of keys, and the form has the pane.
+    let (_gh, _session, mut page) = open_lists(PANE);
+    page.wait_for(WITHIN, |page| page.says("#231"))
+        .expect("the lists are there");
+    assert!(page.bounds("new-issue").is_none(), "{}", said(&page));
+    assert!(said(&page).contains("new issue"), "{}", said(&page));
+    page.press("c").expect("c");
+    page.wait_for(WITHIN, form_is_open)
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    assert!(
+        !said(&page).contains("#231"),
+        "the list is not drawn: {}",
+        said(&page)
+    );
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !form_is_open(page) && page.says("#231"))
+        .unwrap_or_else(|why| panic!("the list is back: {why:?}: {}", said(&page)));
 }

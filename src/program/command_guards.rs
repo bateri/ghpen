@@ -110,6 +110,12 @@ const BUTTONS: &[(&str, &str)] = &[
     ("panel-ready", "ready"),
     ("assign-me", "assign"),
     ("mark-all", "mark_all"),
+    ("sub-issue", "sub_issue"),
+    ("new-issue", "new_issue"),
+    ("new-cancel", "back"),
+    ("new-create", "create_issue"),
+    ("new-repo", "new_repo"),
+    ("new-template", "new_template"),
     ("diff-back", "back"),
     ("diff-previous", "diff_previous"),
     ("diff-next", "diff_next"),
@@ -208,7 +214,7 @@ const PRESSABLES: &[(&str, usize, &str)] = &[
     (
         "parts/pull.lua",
         3,
-        "a check (E), the unresolved conversations (C), a file (D)",
+        "a check (E), the unresolved conversations (Shift+C), a file (D)",
     ),
     (
         "parts/issue.lua",
@@ -220,6 +226,11 @@ const PRESSABLES: &[(&str, usize, &str)] = &[
         "parts/work.lua",
         2,
         "the choices of the form and the menu of the tasks",
+    ),
+    (
+        "parts/new.lua",
+        1,
+        "whether the issue is the person's, a choice of the form",
     ),
 ];
 

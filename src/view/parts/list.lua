@@ -216,6 +216,19 @@ function list.moves()
 	return L.moves
 end
 
+-- The repositories of the rows of the list (`owner/name`), once each, in the order they stand.
+function list.repos()
+	local out, seen = {}, {}
+	for _, item in L.items do
+		local repo = item.kind == "row" and item.row.repo or nil
+		if type(repo) == "string" and string.find(repo, "/", 1, true) ~= nil and not seen[repo] then
+			seen[repo] = true
+			out[#out + 1] = repo
+		end
+	end
+	return out
+end
+
 -- The line of the row whose id is `id` (`{ kind, key, group, row }`), or nil.
 function list.find(id)
 	for _, item in L.items do

@@ -14,6 +14,7 @@ local head = require("./parts/head")
 local help = require("./parts/help")
 local list = require("./parts/list")
 local lists = require("./parts/lists")
+local new = require("./parts/new")
 local palette = require("./parts/palette")
 local panel = require("./parts/panel")
 local review = require("./parts/review")
@@ -29,12 +30,23 @@ local b, u, S, SIZE, act, lib = kit.b, kit.u, kit.S, kit.SIZE, kit.act, kit.lib
 -- What a command can be done under: what the page shows, never where the keyboard is, but for the one
 -- whose key a field would take (`idle`).
 local function modal()
-	return palette.is_open() or help.is_open() or lists.is_open() or work.menu_open() or finish.dialog_open()
+	return palette.is_open()
+		or help.is_open()
+		or lists.is_open()
+		or work.menu_open()
+		or new.menu_open()
+		or finish.dialog_open()
+end
+
+-- Whether the form of a review or of Work on is open: the button of New issue is dim under it.
+act.forms_open = function()
+	return review.is_open() or work.is_open()
 end
 
 -- (Where the words of a comment or a review are being written, no key of the list is the list's.)
 commands.when.list = function()
-	return S.screen == "list" and not modal() and not compose.typing()
+	-- (The form of a new issue has the keyboard: a plain key is its field's.)
+	return S.screen == "list" and not modal() and not compose.typing() and not new.is_open()
 end
 -- The head and the list are on the page: not where the pull request or the issue has the pane.
 local function listed()
@@ -42,7 +54,7 @@ local function listed()
 end
 commands.when.helpable = function()
 	-- (A question mark is a letter of the words of a comment.)
-	return (S.screen == "list" or S.screen == "diff") and not modal() and not compose.typing()
+	return (S.screen == "list" or S.screen == "diff") and not modal() and not compose.typing() and not new.is_open()
 end
 commands.when.keyed = function()
 	return S.screen ~= "boot" and not modal()
@@ -150,6 +162,31 @@ commands.when.assignable = function()
 		and panel.detail() ~= nil
 		and not review.is_open()
 		and not work.is_open()
+end
+-- No form is open and no field has the keyboard: New issue is the list's.
+commands.when.newable = function()
+	return commands.when.list() and not head.typing() and not review.is_open() and not work.is_open()
+end
+-- An issue GitHub has told of, open beside the list: Create sub-issue is its.
+commands.when.subbable = function()
+	local info = panel.info()
+	return commands.when.detailed()
+		and info.kind == "issue"
+		and panel.detail() ~= nil
+		and panel.detail().nodeId ~= nil
+		and not review.is_open()
+		and not work.is_open()
+end
+-- The form of a new issue is open and can be sent.
+commands.when.creating = function()
+	return S.screen == "list" and not modal() and new.creatable()
+end
+-- The menus of the form: its repository, and its template where the repository has some.
+commands.when.choosing_repo = function()
+	return S.screen == "list" and not modal() and new.choosable("repo")
+end
+commands.when.choosing_template = function()
+	return S.screen == "list" and not modal() and new.choosable("template")
 end
 commands.when.logged = function()
 	return commands.when.detailed() and panel.log_url() ~= nil
@@ -307,6 +344,19 @@ local function command(id)
 		end
 	elseif id == "comment_send" then
 		return comment.send(panel.info(), panel.detail())
+	elseif id == "new_issue" then
+		return new.show(nil)
+	elseif id == "sub_issue" then
+		local info, detail = panel.info(), panel.detail()
+		if info ~= nil and detail ~= nil and detail.nodeId ~= nil then
+			return new.show({ info = info, node = detail.nodeId, title = detail.title })
+		end
+	elseif id == "create_issue" then
+		return new.create()
+	elseif id == "new_repo" then
+		return new.choose("repo")
+	elseif id == "new_template" then
+		return new.choose("template")
 	elseif id == "close_item" then
 		return finish.close(panel.info(), panel.detail())
 	elseif id == "merge" then
@@ -348,6 +398,10 @@ local function command(id)
 	elseif id == "refresh" then
 		if S.screen == "diff" then
 			return diff.refresh()
+		end
+		if new.is_open() then
+			-- (What the repository says is asked again with the lists.)
+			new.again()
 		end
 		act.refresh()
 	elseif id == "copy_login" then
@@ -449,7 +503,7 @@ local function beside(width)
 		:min_h(0)
 		:no_shrink()
 		:motion({ enter = { opacity = 0, seconds = 0.24 } })
-		:child(panel.view(width))
+		:child(new.is_open() and new.view(width) or panel.view(width))
 end
 
 -- How long the light takes to cross the line, and how much of the page's width it is.
@@ -523,6 +577,7 @@ local function render(size, now, reduce_motion)
 	if S.screen ~= "list" and S.screen ~= "diff" then
 		panel.close()
 		diff.close()
+		new.close(false)
 	end
 	-- (The keys the buttons of this render carry are told as they are drawn.)
 	for key in kit.shown_keys do
@@ -530,7 +585,8 @@ local function render(size, now, reduce_motion)
 	end
 	diff.begin()
 	panel.begin()
-	S.panel_open = S.screen == "list" and panel.is_open()
+	S.new_open = S.screen == "list" and new.is_open()
+	S.panel_open = S.screen == "list" and (panel.is_open() or S.new_open)
 	-- The panel has the whole pane (it is too narrow for the list beside it): the list and its head are not
 	-- on the page, and no key is theirs.
 	S.covered = S.panel_open and S.width < SIZE.beside
@@ -562,6 +618,7 @@ local function render(size, now, reduce_motion)
 		palette.view(root)
 		lists.view(root)
 		work.overlay(root, panel.info(), panel.detail())
+		new.overlay(root)
 		finish.overlay(root, panel.info(), panel.detail())
 		help.view(root)
 	end
@@ -579,6 +636,9 @@ end
 
 local function press(id)
 	local taken = diff.press(id)
+	if taken == nil then
+		taken = new.press(id)
+	end
 	if taken == nil then
 		taken = panel.press(id)
 	end
@@ -606,6 +666,10 @@ local function press(id)
 		help.hide()
 	elseif id == "mark-all" then
 		return act.mark_all_read()
+	elseif id == "new-issue" then
+		return command("new_issue")
+	elseif id == "sub-issue" then
+		return command("sub_issue")
 	end
 	return true
 end
@@ -621,6 +685,9 @@ local function on_action(action)
 	end
 	if reply == nil then
 		reply = work.action(action)
+	end
+	if reply == nil then
+		reply = new.action(action)
 	end
 	if reply == nil then
 		reply = help.action(action)
@@ -719,6 +786,10 @@ local function key(event)
 	if work.is_open() then
 		return work.key(event, panel.info())
 	end
+	-- The form of a new issue takes Esc, and no key of the list is its own.
+	if new.is_open() then
+		return new.key(event)
+	end
 	-- Where the words of a comment are being written, the editor's keys are its own: Esc gives the keyboard
 	-- back, Tab goes on to Comment, and none is the list's.
 	local info = panel.info()
@@ -803,6 +874,12 @@ local function handle(event)
 	end
 	if kind == "key" and S.screen == "list" and work.is_open() and not modal() then
 		local stepped = work.tab(event, panel.info())
+		if stepped ~= nil then
+			return kit.take(stepped)
+		end
+	end
+	if kind == "key" and S.screen == "list" and new.is_open() and not modal() then
+		local stepped = new.tab(event)
 		if stepped ~= nil then
 			return kit.take(stepped)
 		end

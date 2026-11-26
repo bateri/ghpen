@@ -152,6 +152,11 @@ function panel.show(row)
 		return false
 	end
 	local changed = P.open == nil or P.open.id ~= row.id
+	-- (A form of a new issue that was open is put away, its draft kept: the line pressed is the person's
+	-- choice.)
+	if act.new_away ~= nil then
+		act.new_away()
+	end
 	P.open = {
 		kind = KINDS[row.kind],
 		id = row.id,
@@ -177,6 +182,17 @@ function panel.show(row)
 	end
 	ask(P.open)
 	return true
+end
+
+-- Puts back what was open (the issue a form of a sub-issue was opened from): its answer is kept.
+function panel.reopen(info)
+	if info == nil then
+		return
+	end
+	P.open = info
+	P.moves = list.moves()
+	P.want = nil
+	ask(info)
 end
 
 function panel.close()

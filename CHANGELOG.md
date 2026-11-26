@@ -35,14 +35,19 @@
   not planned; with a comment written it is Close with comment) and opens a closed one again; `M` merges
   a pull request by the way you choose, onto the commit you looked at; `R` makes a draft ready for review;
   `A` puts you on an issue or takes you off it. What GitHub would not do is dim and says why.
+- **New issue and Create sub-issue.** `C` (or New issue in the head) opens a form beside the list: the
+  repository (the folder's, the last used, the ones in the list, or typed), its issue template, the title
+  and the words, and Assign yourself, which puts the issue in My issues. `⌘Enter` creates it, `Esc` keeps the
+  draft. An issue's panel has Create sub-issue (`Shift+N`), which opens the same form under it. Where the
+  answer to Create is lost the issue is looked for, not sent again.
 - **Closed issues.** My issues keeps the issues closed in the last 14 days that were assigned to you in a
   folded Closed group, as My pull requests does for Merged and Closed.
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
   repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
   Esc goes back to the list you came from.
 - **Conversations on the code.** Each unresolved conversation is a block in the conversation of a pull
-  request (where it is, who began it, how many answered); the resolved ones are one line, and `C` goes to
-  the first block.
+  request (where it is, who began it, how many answered); the resolved ones are one line, and `Shift+C` goes
+  to the first block.
 - **What the pointer does has a key.** `D` opens the diff from the first file, `E` unfolds the lines of a
   failed check, and the palette (`⌘K`) is there on the sign-in screens. The card of keys writes each key once.
 - **Copy keys.** `⌘⇧B` copies the branch, `⌘⇧L` the link, `⌘⇧I` the reference, and the palette copies the

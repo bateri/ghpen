@@ -160,9 +160,14 @@ function finish.close_issue(info, detail, reason)
 			else
 				act.panel_refresh()
 			end
-		end, function()
+		end, function(err)
 			if commented then
-				comment.say(info, "The comment was sent; the issue is still open")
+				comment.say(
+					info,
+					err ~= nil and err.code == "may-have-been-sent"
+						and "The comment was sent; the issue may be closed: look at it on GitHub"
+						or "The comment was sent; the issue is still open"
+				)
 			end
 		end)
 	end
@@ -258,7 +263,7 @@ function finish.open_merge(info, detail)
 		return true
 	end
 	F.serial += 1
-	F.merge = { id = info.id, serial = F.serial }
+	F.merge = { id = info.id, serial = F.serial, head = detail.headOid }
 	return true
 end
 
@@ -289,14 +294,19 @@ function finish.overlay(root, info, detail)
 	}))
 end
 
--- Merges `info` by `method`, onto the commit the person looked at.
-local function merge(info, detail, method)
+-- Merges `info` by `method`, onto the commit the person looked at when the dialog opened (`head`): where
+-- the pull request has another by the time they answer, nothing is merged.
+local function merge(info, detail, method, head)
 	if not finish.can(info, detail, "merge") then
+		return true
+	end
+	if head == nil or detail.headOid ~= head then
+		kit.toast("The pull request changed while you were deciding. Look at it again.", "warn")
 		return true
 	end
 	local params = item(info, detail)
 	params.method = method
-	params.head = detail.headOid
+	params.head = head
 	return write(info.id .. ":merge", "merge_pull", params, function()
 		kit.toast("Merged #" .. info.number .. " into " .. detail.base, "ok")
 		act.view({})
@@ -344,6 +354,7 @@ function finish.assign(info, detail)
 	end
 	params.title = detail.title
 	params.url = detail.url
+	params.closed = detail.state == "closed"
 	return write(info.id .. ":assign", "assign_me", params, function()
 		kit.toast("Put you on #" .. info.number, "ok")
 		act.view({})
@@ -382,11 +393,12 @@ function finish.action(action, info, detail)
 		return finish.close_issue(info, detail, reason)
 	end
 	if F.merge ~= nil and action.from == MERGE_DIALOG .. F.merge.serial and action.kind == "answer" then
+		local head = F.merge.head
 		F.merge = nil
 		if action.key == nil or action.key == "cancel" or info == nil or detail == nil then
 			return true
 		end
-		return merge(info, detail, action.key)
+		return merge(info, detail, action.key, head)
 	end
 	return nil
 end

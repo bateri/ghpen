@@ -2,6 +2,7 @@
 -- issues under it and the pull requests that close it, the description and the comments.
 
 local kit = require("../lib/kit")
+local commands = require("./commands")
 local finish = require("./finish")
 local icons = require("./icons")
 local pull = require("./pull")
@@ -110,15 +111,21 @@ function issue.facts(d, info)
 	return box
 end
 
+-- What the issue is tied to, and under it Create sub-issue: an issue that has nothing under it has the part
+-- with the button alone.
 local function links(d)
 	local all = issue.links(d)
-	if #all == 0 then
-		return nil
-	end
 	local box = b.div():col():no_shrink()
 	for index, link in all do
 		box:child(related(link, index))
 	end
+	box:child(
+		b.div():row():no_shrink():mt(#all > 0 and 6 or 0):child(kit.button("sub-issue", "Create sub-issue", {
+			small = true,
+			suffix = commands.label("sub_issue"),
+			tip = "Write an issue under this one",
+		}))
+	)
 	return box
 end
 

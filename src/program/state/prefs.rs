@@ -20,7 +20,14 @@ pub struct Prefs {
     pub agent: Option<String>,
     pub folder: Option<String>,
     pub place: Option<String>,
+    /// The repositories a new issue was last made in (`owner/name`), the latest first, and whether the
+    /// last was assigned to the person.
+    pub repos: Vec<String>,
+    pub assign: Option<bool>,
 }
+
+/// How many repositories of the last issues are kept.
+pub const REPOS_MOST: usize = 8;
 
 /// The preferences kept in `dir`, or none.
 #[must_use]
@@ -42,7 +49,24 @@ pub fn load(dir: &Path) -> Prefs {
     prefs.place = prefs
         .place
         .filter(|place| crate::work::bateri::Place::parse(place).is_some());
+    let mut seen = Vec::new();
+    for repo in std::mem::take(&mut prefs.repos) {
+        if crate::github::validate::repo(&repo).is_some()
+            && !seen.contains(&repo)
+            && seen.len() < REPOS_MOST
+        {
+            seen.push(repo);
+        }
+    }
+    prefs.repos = seen;
     prefs
+}
+
+/// `repo` put first of the repositories kept, once.
+pub fn put_first(repos: &mut Vec<String>, repo: &str) {
+    repos.retain(|kept| kept != repo);
+    repos.insert(0, repo.to_owned());
+    repos.truncate(REPOS_MOST);
 }
 
 /// Keeps `prefs` in `dir` (made, `0700`, if it is not there).
@@ -93,17 +117,39 @@ mod tests {
             agent: Some("codex".to_owned()),
             folder: Some("worktree".to_owned()),
             place: Some("tab".to_owned()),
+            repos: vec!["acme/api".to_owned(), "acme/web".to_owned()],
+            assign: Some(false),
         };
         save(&dir.path().join("state"), &prefs).unwrap();
         assert_eq!(load(&dir.path().join("state")), prefs);
         std::fs::write(
             dir.path().join("prefs.json"),
-            r#"{"panel":999999,"list":"elsewhere","agent":"gemini","folder":"there","place":"floor"}"#,
+            r#"{"panel":999999,"list":"elsewhere","agent":"gemini","folder":"there","place":"floor","repos":["not a repo","../x","acme/api","acme/api"]}"#,
         )
         .unwrap();
-        assert_eq!(load(dir.path()), Prefs::default());
+        let loaded = load(dir.path());
+        assert_eq!(loaded.repos, ["acme/api"]);
+        assert_eq!(
+            Prefs {
+                repos: Vec::new(),
+                ..loaded
+            },
+            Prefs::default()
+        );
         std::fs::write(dir.path().join("prefs.json"), "not json").unwrap();
         assert_eq!(load(dir.path()), Prefs::default());
+    }
+
+    #[test]
+    fn a_repository_goes_to_the_front_once_and_the_list_is_short() {
+        let mut repos = vec!["a/a".to_owned(), "b/b".to_owned()];
+        put_first(&mut repos, "b/b");
+        assert_eq!(repos, ["b/b", "a/a"]);
+        for number in 0..20 {
+            put_first(&mut repos, &format!("o/r{number}"));
+        }
+        assert_eq!(repos.len(), REPOS_MOST);
+        assert_eq!(repos[0], "o/r19");
     }
 
     #[test]

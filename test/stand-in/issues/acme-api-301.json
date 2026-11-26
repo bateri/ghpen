@@ -1,0 +1,38 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_api_301",
+    "number": 301,
+    "title": "A new issue",
+    "url": "https://github.com/acme/api/issues/301",
+    "body": "Written in the form of a new issue.",
+    "closed": false,
+    "createdAt": "2026-11-26T09:00:00Z",
+    "authorAssociation": "MEMBER",
+    "author": {
+     "login": "ada"
+    },
+    "labels": {
+     "nodes": []
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada",
+       "id": "U_kgDOada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    },
+    "viewerCanClose": true,
+    "viewerCanReopen": false,
+    "stateReason": null
+   }
+  }
+ }
+}

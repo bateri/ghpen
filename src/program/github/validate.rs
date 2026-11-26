@@ -18,7 +18,7 @@ pub fn thread(text: &str) -> Option<&str> {
         .then_some(text)
 }
 
-/// A node id of GitHub's GraphQL (`PR_kwDO...`, or an older one in base 64): letters, digits, `_`, `-`
+/// A node id of GitHub's GraphQL (`PR_kwDOABCD`, or an older one in base 64): letters, digits, `_`, `-`
 /// and `=`. It goes into a variable of a body, never an argument; the check is of what GitHub makes.
 #[must_use]
 pub fn node_id(text: &str) -> Option<&str> {

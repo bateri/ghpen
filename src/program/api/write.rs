@@ -265,6 +265,9 @@ struct AssignMe {
     /// What the issue is called and where it is, to show it on the person's list at once.
     title: String,
     url: String,
+    /// Whether the issue is closed: it is then in the Closed group of the list, not the open ones.
+    #[serde(default)]
+    closed: bool,
 }
 
 /// The id of the person themselves, which only the program holds: the page names no one.
@@ -297,7 +300,7 @@ fn assign_me(session: &Session, params: AssignMe) -> Result<Done, Failure> {
         title: params.title.chars().take(300).collect(),
         url: params.url,
         updated_at: time::moment_of(session.now()),
-        closed: false,
+        closed: params.closed,
         labels: Vec::new(),
         status: None,
     };

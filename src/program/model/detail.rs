@@ -167,9 +167,9 @@ pub struct PullDetail {
     pub threads: Vec<ThreadRow>,
     /// How many conversations on the code are resolved.
     pub resolved: u64,
-    /// The person may close it (it is open) ...
+    /// Whether the person may close it (it is open).
     pub can_close: bool,
-    /// ... or open it again (it is closed, not merged).
+    /// Whether the person may open it again (it is closed, not merged).
     pub can_reopen: bool,
     /// The commit its branch is at: what a merge is made onto, so a commit that comes after the person
     /// looked stops it.
@@ -211,7 +211,7 @@ pub struct ActionFacts<'a> {
     /// `OPEN`, `MERGED` or `CLOSED`.
     pub state: &'a str,
     pub draft: bool,
-    /// `CLEAN`, `BLOCKED`, `DIRTY`, ...
+    /// `CLEAN`, `BLOCKED`, `DIRTY` and the others GitHub has.
     pub merge_state: &'a str,
     /// The person's permission on the repository: `ADMIN`, `MAINTAIN`, `WRITE`, `TRIAGE`, `READ`.
     pub permission: &'a str,
@@ -323,9 +323,9 @@ pub struct IssueDetail {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub body_cut: bool,
     pub conversation: Vec<Entry>,
-    /// The person may close it (it is open) ...
+    /// Whether the person may close it (it is open).
     pub can_close: bool,
-    /// ... or open it again (it is closed).
+    /// Whether the person may open it again (it is closed).
     pub can_reopen: bool,
     /// Why it was closed, where it is: `completed`, `not-planned` or `duplicate`.
     #[serde(skip_serializing_if = "Option::is_none")]

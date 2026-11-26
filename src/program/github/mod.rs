@@ -9,6 +9,7 @@
 //!   validate  what may stand in an argument
 //!   write     the writes there are (a closed list), and the only door they go out through
 
+pub mod create;
 pub mod detail;
 pub mod diff;
 pub mod exec;

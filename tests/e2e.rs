@@ -493,6 +493,98 @@ fn a_write_whose_answer_is_lost_is_said_so_and_is_not_sent_again_and_a_refusal_i
 }
 
 #[test]
+fn a_new_issue_is_asked_for_and_made_once_and_what_is_not_an_issue_is_refused_before_gh_is_run() {
+    let home = Home::new();
+    let draft = |title: &str| json!({ "repo": "acme/api", "repoId": "R_kgDOapi", "title": title, "body": "What happens.", "assign": false, "template": "Bug report", "parent": null });
+    let heard = home.ask(
+        &Script::new()
+            .call("new_options", json!({ "repo": "acme/api" }))
+            .call("new_options", json!({ "repo": "acme/archived" }))
+            .call("new_options", json!({ "repo": "acme/nowhere" }))
+            .call("new_options", json!({ "repo": "acme api" }))
+            .call("create_issue", draft("Send Retry-After on 503"))
+            // Refused before gh is run: no title, a title of two lines, a member the call does not know
+            // (no label, no one else), a repository that is not one, and an id that is not GitHub's.
+            .call("create_issue", draft(" "))
+            .call("create_issue", draft("two\nlines"))
+            .call(
+                "create_issue",
+                json!({ "repo": "acme/api", "repoId": "R_kgDOapi", "title": "T", "body": "", "assign": false, "labels": ["bug"] }),
+            )
+            .call(
+                "create_issue",
+                json!({ "repo": "../x", "repoId": "R_kgDOapi", "title": "T", "body": "", "assign": false }),
+            )
+            .call(
+                "create_issue",
+                json!({ "repo": "acme/api", "repoId": "a; rm -rf /", "title": "T", "body": "", "assign": false }),
+            )
+            .call(
+                "create_issue",
+                json!({ "repo": "acme/api", "repoId": "R_kgDOapi", "title": "T", "body": "", "assign": false, "parent": "a b" }),
+            ),
+    );
+    let options = heard[0].result();
+    assert_eq!(options["id"], "R_kgDOapi");
+    assert_eq!(options["templates"].as_array().map(Vec::len), Some(2));
+    assert_eq!(options["templates"][0]["name"], "Bug report");
+    assert!(options["whyNot"].is_null(), "{options}");
+    assert_eq!(heard[1].result()["whyNot"], "This repository is archived");
+    assert!(heard[2].failed("unavailable"), "{:?}", heard[2]);
+    assert!(heard[3].failed("bad-params"), "{:?}", heard[3]);
+    let made = heard[4].result();
+    assert_eq!(made["number"], 301);
+    assert_eq!(made["repo"], "acme/api");
+    assert_eq!(made["title"], "Send Retry-After on 503");
+    for refused in &heard[5..] {
+        assert!(refused.failed("bad-params"), "{refused:?}");
+    }
+    let calls = home.calls();
+    let creating: Vec<&common::Call> = calls
+        .iter()
+        .filter(|call| call.operation() == "CreateIssue" || call.operation() == "CreateSubIssue")
+        .collect();
+    assert_eq!(creating.len(), 1, "once, and nothing for the refused ones");
+    assert!(creating[0].stdin.contains("\"template\":\"Bug report\""));
+    assert!(creating[0].stdin.contains("\"assignees\":[]"));
+    assert!(!creating[0].stdin.contains('\n'));
+    // The words are on stdin and in no argument.
+    assert!(
+        calls
+            .iter()
+            .all(|call| !call.argv.join(" ").contains("Retry-After")
+                && !call.argv.join(" ").contains("What happens"))
+    );
+    // What it was made with is kept for the next form: the repository, and that it was not assigned.
+    let boot = home.ask(&Script::new().call("boot", json!({})));
+    assert_eq!(boot[0].result()["new"]["repos"], json!(["acme/api"]));
+    assert_eq!(boot[0].result()["new"]["assign"], false);
+    // Where GitHub does not take it, it says why; where the answer is lost and nothing says who the
+    // person is to look for it as, the words say it may have been made, and nothing is sent again.
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .env("STANDIN_WRITE", "refuse")
+            .call("create_issue", draft("Refused")),
+    );
+    assert!(heard[0].failed("unavailable"), "{:?}", heard[0]);
+    assert!(heard[0].message().contains("do not have permission"));
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .env("STANDIN_WRITE", "lost")
+            .call("create_issue", draft("Lost")),
+    );
+    assert!(heard[0].failed("may-have-been-sent"), "{:?}", heard[0]);
+    let sent = home
+        .calls()
+        .iter()
+        .filter(|call| call.operation() == "CreateIssue")
+        .count();
+    assert_eq!(sent, 1, "one run, no second");
+}
+
+#[test]
 fn a_call_the_program_does_not_know_is_not_found() {
     let home = Home::new();
     let heard = home.ask(&Script::new().call("mutate", json!({})));

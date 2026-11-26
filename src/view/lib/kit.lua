@@ -38,6 +38,8 @@ local S = {
 	refreshing = false,
 	-- Mark all as read is on its way.
 	marking_all = false,
+	-- The form of a new issue is shown beside the list (or over it).
+	new_open = false,
 	-- What is said for a moment (a copy was made): the library's toasts.
 	toasts = {},
 }
