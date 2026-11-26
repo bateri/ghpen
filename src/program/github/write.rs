@@ -1014,6 +1014,19 @@ fn partly_done(out: &str) -> bool {
         .is_some_and(|data| data.values().any(|value| !value.is_null()))
 }
 
+/// Whether the `data` of a write's answer that has no error says something was made: what the write asks
+/// back is there. GitHub answers some writes it made nothing of with no error and an empty result: an
+/// answer into a review that is not waiting any more (`{"comment": null}`), a comment on a line that is not
+/// in the diff (`{"thread": null}`).
+fn made_something(data: &Value) -> bool {
+    data.as_object().is_some_and(|data| {
+        data.values().any(|payload| match payload {
+            Value::Object(fields) => fields.values().any(|value| !value.is_null()),
+            other => !other.is_null(),
+        })
+    })
+}
+
 fn ambiguous(said: &str) -> bool {
     let said = said.to_ascii_lowercase();
     [
@@ -1135,14 +1148,12 @@ impl Client {
             }));
         }
         let data = answer.get("data").cloned().unwrap_or(Value::Null);
-        let made = data
-            .as_object()
-            .is_some_and(|data| data.values().any(|value| !value.is_null()));
-        if made {
+        if made_something(&data) {
             Ok(data)
         } else {
             Err(Failed::Refused(Problem::Failed(
-                "GitHub did not take it".to_owned(),
+                "GitHub made nothing of it: the pull request may have changed since it was read. Send it again"
+                    .to_owned(),
             )))
         }
     }
@@ -1150,6 +1161,23 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_write_whose_answer_asks_back_nothing_made_nothing() {
+        // GitHub's own answers (2026-11-27).
+        let made = |text: &str| super::made_something(&serde_json::from_str(text).unwrap());
+        assert!(made(
+            r#"{"addPullRequestReviewThreadReply":{"comment":{"id":"PRRC_1","state":"PENDING"}}}"#
+        ));
+        assert!(made(
+            r#"{"deletePullRequestReviewComment":{"pullRequestReview":{"id":"PRR_1"}}}"#
+        ));
+        assert!(!made(
+            r#"{"addPullRequestReviewThreadReply":{"comment":null}}"#
+        ));
+        assert!(!made(r#"{"addPullRequestReviewThread":{"thread":null}}"#));
+        assert!(!made(r#"{"submitPullRequestReview":null}"#));
+    }
+
     use std::sync::{Arc, Mutex, PoisonError};
 
     use super::*;

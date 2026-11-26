@@ -300,12 +300,16 @@ impl Canned {
                 *desk = Some((id, count + 1));
                 Ok(made.to_owned())
             }
+            // An answer into a review that is not waiting (sent or discarded on github.com) is not refused:
+            // GitHub answers with no comment and makes nothing (as it did, 2026-11-27).
             "AddReply" => match desk.as_mut() {
                 Some((id, count)) if *id == variable("review") => {
                     *count += 1;
-                    Ok(made.to_owned())
+                    Ok(r#"{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"PRRC_made","state":"PENDING"}}}}"#.to_owned())
                 }
-                _ => Err(not_pending),
+                _ => Ok(
+                    r#"{"data":{"addPullRequestReviewThreadReply":{"comment":null}}}"#.to_owned(),
+                ),
             },
             "DeletePending" => match desk.as_mut() {
                 Some((_, count)) => {
@@ -3787,6 +3791,22 @@ fn an_answer_begins_a_review_first_where_none_waits_and_each_of_the_two_writes_i
         .expect("it is made");
     assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (1, 2));
     assert_eq!(gh.desk(), Some(("PRR_started".to_owned(), 2)));
+}
+
+#[test]
+fn an_answer_into_a_review_that_waits_no_more_is_not_made_and_says_so() {
+    // The page's read said a review waited; it was sent on github.com since. GitHub makes nothing and says
+    // no more than that: the answer is not taken, so its words stay.
+    let gh = Canned::new(Mode::Fine);
+    let session = session_over(&gh, false, &Panes::new());
+    let Err(WriteError::Refused(why)) =
+        session.reply("PR_acme_api_235", "PRRT_a", Some("PRR_sent"), "x")
+    else {
+        panic!("an answer GitHub made nothing of is not made");
+    };
+    assert!(why.contains("made nothing"), "{why}");
+    assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (0, 1));
+    assert_eq!(gh.desk(), None);
 }
 
 #[test]
