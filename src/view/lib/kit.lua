@@ -161,6 +161,9 @@ local function button(id, label, o)
 	if o.busy then
 		el:child(spinner(13, ink))
 	end
+	if o.lead then
+		el:child(o.lead)
+	end
 	local words = b.text(label):weight(o.bold and 700 or o.primary and 600 or 500)
 	if o.bar then
 		words = words:text_size(SIZE.tiny + 0.5)

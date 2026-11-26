@@ -153,6 +153,27 @@ function icons.tick(color)
 	}):no_shrink()
 end
 
+-- A conversation: a speech bubble (a rounded box with a tail at its foot).
+function icons.talk(color)
+	color = color or "dim"
+	return canvas({
+		b.path()
+			:move_to(3, 2.5)
+			:line_to(11, 2.5)
+			:line_to(12, 3.5)
+			:line_to(12, 8.5)
+			:line_to(11, 9.5)
+			:line_to(7.5, 9.5)
+			:line_to(4.5, 12)
+			:line_to(4.5, 9.5)
+			:line_to(3, 9.5)
+			:line_to(2, 8.5)
+			:line_to(2, 3.5)
+			:close()
+			:stroke(1.2, color),
+	}):size(12, 12):no_shrink()
+end
+
 -- A check that failed: a cross.
 function icons.cross(color)
 	color = color or "error"

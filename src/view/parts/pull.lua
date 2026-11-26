@@ -311,7 +311,7 @@ end
 
 -- A conversation on the code that is not resolved: where it is (dim), who began it and when, what they
 -- said, and how many answered, with a bar at its side. The first one is what `C` goes to.
-local function thread_block(thread, index)
+local function thread_block(thread, index, host)
 	local place = thread.path
 	if thread.line ~= nil then
 		place = place .. ":" .. thread.line
@@ -341,6 +341,23 @@ local function thread_block(thread, index)
 	if index == 1 then
 		block:id("panel-thread")
 	end
+	-- A conversation whose code has not changed is pressed: the diff opens at its line, the keyboard in it.
+	-- (The block keeps its own name, which the panel scrolls to.)
+	if host ~= nil and host.files_open and not thread.outdated and thread.line ~= nil and thread.id ~= nil then
+		local id = "thread:" .. thread.id
+		kit.buttons[id] = true
+		return b.div()
+			:col()
+			:no_shrink()
+			:press(id)
+			:focusable()
+			:role("button")
+			:rounded(6)
+			:label("Conversation on " .. place)
+			:bg(u:hovered(id) and b.alpha("foreground", 0.06) or nil)
+			:tip("Open the diff at " .. place .. " (Enter)")
+			:child(block)
+	end
 	return block
 end
 
@@ -356,7 +373,7 @@ local function resolved_line(count)
 		:child(b.text(string.format("%d resolved %s", count, plural(count, "conversation", "conversations"))):color("dim"))
 end
 
-local function conversation(d)
+local function conversation(d, host)
 	local threads, resolved = d.threads or {}, d.resolved or 0
 	local total = #d.conversation + #threads + resolved
 	if total == 0 then
@@ -367,7 +384,7 @@ local function conversation(d)
 		content:child(pull.entry(entry, index))
 	end
 	for index, thread in threads do
-		content:child(thread_block(thread, index))
+		content:child(thread_block(thread, index, host))
 	end
 	if resolved > 0 then
 		content:child(resolved_line(resolved))
@@ -378,7 +395,7 @@ end
 -- The body of the panel of a pull request, whose answer is `d`.
 function pull.body(d, host)
 	local box = b.div():col():gap(26):no_shrink()
-	for _, section in { checks_section(d, host), review_section(d, host), files_section(d, host), description(d), conversation(d) } do
+	for _, section in { checks_section(d, host), review_section(d, host), files_section(d, host), description(d), conversation(d, host) } do
 		if section ~= nil then
 			box:child(section)
 		end

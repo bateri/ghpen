@@ -54,7 +54,7 @@ local function listed()
 end
 commands.when.helpable = function()
 	-- (A question mark is a letter of the words of a comment.)
-	return (S.screen == "list" or S.screen == "diff") and not modal() and not compose.typing() and not new.is_open()
+	return (S.screen == "list" or S.screen == "diff") and not modal() and not compose.typing() and not new.is_open() and not diff.typing()
 end
 commands.when.keyed = function()
 	return S.screen ~= "boot" and not modal()
@@ -65,6 +65,28 @@ end
 -- The diff of a file has the pane.
 commands.when.diffing = function()
 	return S.screen == "diff" and not modal()
+end
+-- The diff, where no field of a comment has the keyboard (a letter is a field's own).
+commands.when.diff_idle = function()
+	return commands.when.diffing() and not diff.typing()
+end
+-- The keyboard is the code's: the editor has it.
+commands.when.diff_coding = function()
+	return commands.when.diff_idle() and diff.coding()
+end
+-- The keyboard is in a conversation (framed).
+commands.when.diff_talking = function()
+	return commands.when.diff_idle() and diff.talking()
+end
+commands.when.diff_resolvable = function()
+	return commands.when.diff_talking() and diff.resolvable()
+end
+commands.when.diff_deletable = function()
+	return commands.when.diff_talking() and diff.deletable()
+end
+-- The words of a comment are being written.
+commands.when.diff_field = function()
+	return commands.when.diffing() and diff.typing()
 end
 commands.when.idle = function()
 	return commands.when.list() and not head.typing()
@@ -383,6 +405,26 @@ local function command(id)
 		return diff.step(1)
 	elseif id == "diff_close" then
 		return diff.close()
+	elseif id == "diff_comment" then
+		return diff.comment()
+	elseif id == "talk_next" then
+		return diff.next_talk()
+	elseif id == "talk_reply" then
+		return diff.reply()
+	elseif id == "talk_resolve" then
+		return diff.resolving()
+	elseif id == "talk_delete" then
+		return diff.deleting()
+	elseif id == "talk_back" then
+		return diff.leave()
+	elseif id == "talk_send" then
+		return diff.send()
+	elseif id == "talk_cancel" then
+		return diff.cancel()
+	elseif id == "diff_viewed" then
+		return diff.viewed()
+	elseif id == "diff_review" then
+		return diff.review()
 	elseif id == "copy_id" then
 		local one = subject()
 		return one ~= nil and { copy = one.id } or true
@@ -417,6 +459,11 @@ local function command(id)
 		return url ~= nil and { link = url } or true
 	elseif id == "conversation" then
 		panel.to_conversation()
+		-- (The keyboard is in the first conversation that can be gone to: Enter opens the diff at its line.)
+		local first = panel.first_thread()
+		if first ~= nil then
+			return u:focus(first)
+		end
 	elseif id == "copy_branch" then
 		local detail = panel.detail()
 		return detail ~= nil and detail.head ~= nil and { copy = detail.head } or true
@@ -617,6 +664,7 @@ local function render(size, now, reduce_motion)
 		root:child(status.diff():no_shrink())
 		palette.view(root)
 		help.view(root)
+		finish.overlay(root, panel.info(), panel.detail())
 	else
 		root:child(listing())
 		-- (The line of keys is as high as it is whatever the list is long: it does not give way.)
@@ -861,7 +909,14 @@ end
 -- button or a tab the arrows and Enter are still the list's (Tab is what takes the keyboard to a
 -- button). A card and a field keep the keyboard they have. The reply that gives it back, or nil.
 local function keyboard_back(reply)
-	if S.screen ~= "list" or modal() or u.holder ~= "page" or u:target() == nil then
+	if modal() or u.holder ~= "page" or u:target() == nil then
+		return nil
+	end
+	if S.screen == "diff" then
+		-- (The code has the keyboard again: a conversation framed by the keyboard is let go.)
+		return diff.to_code()
+	end
+	if S.screen ~= "list" then
 		return nil
 	end
 	return u:focus(nil)
@@ -895,6 +950,8 @@ local function handle(event)
 		reply = b.merge(reply, compose.ready(event))
 	elseif kind == "edit" then
 		reply = b.merge(reply, compose.edited(event))
+	elseif kind == "text" and S.screen == "diff" then
+		reply = b.merge(reply, diff.text(event))
 	end
 	for _, action in actions do
 		reply = b.merge(reply, on_action(action))
@@ -965,6 +1022,9 @@ return {
 	render = render,
 	settle = function()
 		local moved = list.settle()
+		if diff.settle() then
+			moved = true
+		end
 		return u:settle() or moved
 	end,
 	handle = handle,

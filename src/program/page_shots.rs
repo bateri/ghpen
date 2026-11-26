@@ -116,6 +116,60 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.advance(0.6)?;
     save(&page, &fonts, Palette::Dark, "diff.png");
     save(&page, &fonts, Palette::Light, "light-diff.png");
+    // A conversation under its line: Shift+C goes to it (the first is the resolved one, a line on its own).
+    page.press("shift+c")?;
+    page.press("shift+c")?;
+    page.advance(0.8)?;
+    save(&page, &fonts, Palette::Dark, "diff-thread.png");
+    save(&page, &fonts, Palette::Light, "light-diff-thread.png");
+    // An answer being written: its box is a field of lines, and Reply wakes.
+    page.press("enter")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.focus()
+            == pencere_drive::headless::Focus::Field(pencere_view::Id::named(
+                "talk:reply:PRRT_231_a/field",
+            ))
+    })?;
+    page.type_text("Yes: it is read from the plan.")?;
+    page.advance(0.6)?;
+    save(&page, &fonts, Palette::Dark, "diff-reply.png");
+    // A comment on lines: the first and the last, with the field under the last.
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.click("file:1")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })?;
+    page.advance(0.6)?;
+    let text = page.editor_text("diff").expect("the document");
+    let first = text.find("let used = ").expect("a line added");
+    let last = text.find("let wait = ").expect("a line added later") + 3;
+    page.select("diff", first, last)?;
+    page.advance(0.2)?;
+    page.press("enter")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Comment on lines 39 to 41")
+    })?;
+    page.type_text("These two lines want a name, and the wait is in the plan.")?;
+    page.advance(0.6)?;
+    save(&page, &fonts, Palette::Dark, "diff-comment.png");
+    // A file that is new has one column of numbers; a pane that is narrow has no column of files.
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.click("file:3")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("New file"))?;
+    page.advance(0.6)?;
+    save(&page, &fonts, Palette::Dark, "diff-new-file.png");
+    let mut page = lists(PANE, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.press("d")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })?;
+    page.advance(0.6)?;
+    save(&page, &fonts, Palette::Dark, "narrow-diff.png");
     let mut page = lists(BIG, &fonts)?;
     page.press("j")?;
     opened(&mut page, "This branch has conflicts")?;

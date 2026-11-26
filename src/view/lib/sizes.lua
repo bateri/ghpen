@@ -15,6 +15,8 @@ local SIZE = {
 	-- The room of "99 pending comments" in the head of a pull request (the number is the only thing that
 	-- changes in it).
 	pending = 140,
+	-- The files of a pull request in a column at the left of its diff.
+	files = 248,
 	-- The width of New issue's button at the end of the head (its words, a space and its key).
 	new_button = 128,
 	-- The labels of the form of a new issue.

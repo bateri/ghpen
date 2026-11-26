@@ -4,6 +4,7 @@
 
 local kit = require("../lib/kit")
 local commands = require("./commands")
+local diff = require("./diff")
 local head = require("./head")
 local list = require("./list")
 local new = require("./new")
@@ -226,15 +227,33 @@ function status.view()
 	return line({ start = start, finish = status.finish() })
 end
 
--- The line of the diff of a file: the editor's keys read it.
+-- The line of the diff of a file: the keys of where the keyboard is (a key a button on the page carries is
+-- not said twice).
 function status.diff()
 	if under_the_card() then
 		return line({ start = {}, finish = {} })
 	end
 	local start = {}
-	start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "scroll"), priority = 8 }
-	start[#start + 1] = { key = "page", words = keyed({ "space" }, "page down"), priority = 6 }
-	start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+	local refresh = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+	if diff.typing() then
+		-- (Esc and ⌘Enter are on the buttons of the field.)
+		start[#start + 1] = { key = "next", words = keyed({ "tab" }, "to the buttons"), priority = 5 }
+		start[#start + 1] = refresh
+	elseif diff.talking() then
+		start[#start + 1] = { key = "talk_reply", words = hint({ "talk_reply" }, "reply"), priority = 8 }
+		start[#start + 1] = { key = "talk_next", words = hint({ "talk_next" }, "next conversation"), priority = 7 }
+		start[#start + 1] = { key = "talk_back", words = hint({ "talk_back" }, "back to the code"), priority = 6 }
+		start[#start + 1] = { key = "diff_review", words = hint({ "diff_review" }, "review"), priority = 4 }
+		start[#start + 1] = refresh
+	else
+		start[#start + 1] = { key = "move", words = keyed({ "up", "down" }, "line"), priority = 8 }
+		start[#start + 1] = { key = "lines", words = keyed({ "shift+up", "shift+down" }, "lines"), priority = 7 }
+		start[#start + 1] = { key = "diff_comment", words = hint({ "diff_comment" }, "comment"), priority = 9 }
+		start[#start + 1] = { key = "talk_next", words = hint({ "talk_next" }, "next conversation"), priority = 6 }
+		start[#start + 1] = { key = "page", words = keyed({ "space" }, "page down"), priority = 5 }
+		start[#start + 1] = { key = "diff_review", words = hint({ "diff_review" }, "review"), priority = 4 }
+		start[#start + 1] = refresh
+	end
 	return line({ start = start, finish = status.finish() })
 end
 

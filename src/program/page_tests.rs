@@ -250,6 +250,11 @@ impl Canned {
             Some(("PRR_begun".to_owned(), comments));
     }
 
+    /// The review the pull request's own read already shows begun (`id`), with `comments` in it.
+    pub(crate) fn waiting(&self, id: &str, comments: u64) {
+        *self.desk.lock().unwrap_or_else(PoisonError::into_inner) = Some((id.to_owned(), comments));
+    }
+
     /// The review begun, as `(id, comments)`.
     pub(crate) fn desk(&self) -> Option<(String, u64)> {
         self.desk
@@ -1833,14 +1838,14 @@ fn the_card_of_keys_writes_each_key_once_and_has_the_diff_and_the_inbox() {
         "Copy the branch name",
         "Copy the checkout command",
         "Copy the link",
-        // A key said once: the four that are command and enter are one line (its words wrap).
-        "Send the review, start the agent",
+        // A key said once: the commands that are command and enter are one line (its words wrap).
+        "Add the words to your review, send the review",
         "Ask GitHub again",
     ] {
         assert!(text.contains(words), "{words:?}: {text}");
     }
     assert_eq!(text.matches("Ask GitHub again").count(), 1, "{text}");
-    assert_eq!(text.matches("Send the review").count(), 1, "{text}");
+    assert_eq!(text.matches("send the review").count(), 1, "{text}");
     // The caps of a key are once on the screen: the line of keys under the card says nothing.
     assert_eq!(text.matches("refresh").count(), 0, "{text}");
     assert_eq!(text.matches("\u{2318}|R|").count(), 1, "{text}");
@@ -2056,6 +2061,549 @@ fn a_file_github_does_not_diff_says_so_and_the_buttons_that_have_nowhere_to_go_a
     assert!(!pressable(&page, "diff-next"));
     assert!(pressable(&page, "diff-github"));
     assert!(page.editor("diff").is_none());
+}
+
+// --- Review in the diff: what is said on the lines -------------------------------------------------
+
+/// The diff of the first file of #231 (src/api/limits.rs) over the wide page, its conversations under their
+/// lines: one open with an answer of the person's that waits, one resolved.
+fn open_limits() -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_lists(WIDE);
+    // (The fixture of the pull request shows a review of the person's that waits, with one comment.)
+    gh.waiting("PRR_231_pending", 1);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 1);
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff and its conversations: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("the zones settle");
+    (gh, session, page)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_conversation_stands_under_its_line_and_a_resolved_one_is_one_line_until_it_is_shown() {
+    let (_gh, _session, mut page) = open_limits();
+    let text = said(&page);
+    for words in [
+        "This 600 should come from the plan, not a constant.",
+        "Pending",
+        "Delete",
+        "Resolve conversation",
+        "Resolved",
+        "Show",
+        "1|pending comment",
+    ] {
+        assert!(text.contains(words), "{words:?}: {text}");
+    }
+    // The resolved one is a line, which opens with Show.
+    assert!(!page.says("Unresolve conversation"), "{text}");
+    // Each stands under its own line: the resolved one (line 3) above the open one (line 42).
+    let resolved = page
+        .bounds("talk-PRRT_231_c/e")
+        .expect("the zone of the resolved one");
+    let open = page
+        .bounds("talk-PRRT_231_a/e")
+        .expect("the zone of the open one");
+    assert!(resolved.y < open.y, "{resolved:?} {open:?}");
+    page.click("talk-show:PRRT_231_c").expect("Show");
+    page.wait_for(WITHIN, |page| page.says("Unresolve conversation"))
+        .unwrap_or_else(|why| panic!("shown: {why:?}; {}", said(&page)));
+    assert!(page.says("Take impl Write here"), "{}", said(&page));
+}
+
+/// The name of the host's field of the words written in place `slot` under the lines of a diff.
+fn talk_field(slot: &str) -> String {
+    format!("talk:{slot}/field")
+}
+
+/// Whether the keyboard is in the host's field `name`.
+fn typing_in_field(page: &Page, name: &str) -> bool {
+    page.focus() == pencere_drive::headless::Focus::Field(pencere_view::Id::named(name))
+}
+
+/// Puts the caret on the line of the diff that holds `words`.
+fn caret_on(page: &mut Page, words: &str) {
+    let text = page.editor_text("diff").expect("the document");
+    let at = text
+        .find(words)
+        .unwrap_or_else(|| panic!("{words:?} is a line of the diff: {text}"));
+    page.select("diff", at, at).expect("the caret");
+    page.advance(0.1).expect("a moment");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn enter_opens_the_field_under_the_caret_line_and_command_enter_sends_the_comment_once() {
+    let (gh, _session, mut page) = open_limits();
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(&page)));
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    assert!(
+        typing_in_field(&page, &talk_field(slot)),
+        "{:?}",
+        page.focus()
+    );
+    // It is under the line, above the one that follows it, and the open conversation (line 42) is below.
+    page.advance(0.4).expect("the gap");
+    let field = page
+        .bounds("talk-comment/e")
+        .expect("the zone of the field");
+    let after = page.bounds("talk-PRRT_231_a/e").expect("the conversation");
+    assert!(field.y < after.y, "{field:?} {after:?}");
+    // Nothing to send while it is empty.
+    assert!(!pressable(&page, "talk-send"), "{}", said(&page));
+    page.type_text("Why a Duration here?").expect("the words");
+    page.wait_for(WITHIN, |page| pressable(page, "talk-send"))
+        .unwrap_or_else(|why| panic!("Add review comment: {why:?}; {}", said(&page)));
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddThread") == 1)
+        .unwrap_or_else(|why| panic!("the comment: {why:?}; {}", said(&page)));
+    let sent = sent_variables(&gh, "AddThread", 0);
+    assert_eq!(sent["path"], "src/api/limits.rs");
+    assert_eq!(sent["line"], 38);
+    assert_eq!(sent["side"], "RIGHT");
+    assert!(sent["startLine"].is_null(), "{sent}");
+    assert_eq!(sent["body"], "Why a Duration here?");
+    // It is in the review that waits now (the pull request is read again), the field is put away and the
+    // keyboard is the code's. It is sent once.
+    page.wait_for(WITHIN, |page| {
+        !page.says("Comment on line 38") && said(page).contains("2|pending comments")
+    })
+    .unwrap_or_else(|why| panic!("put away: {why:?}; {}", said(&page)));
+    assert_eq!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(pencere_view::Id::named("diff"))
+    );
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("AddThread"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn lines_selected_are_one_comment_with_their_first_and_last_and_a_line_taken_away_is_the_left_side()
+{
+    let (gh, _session, mut page) = open_limits();
+    let text = page.editor_text("diff").expect("the document");
+    let first = text.find("let used = ").expect("a line added");
+    let last = text.find("let wait = ").expect("a line added later") + 3;
+    page.select("diff", first, last).expect("select");
+    page.advance(0.1).expect("a moment");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on lines 39 to 41"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(&page)));
+    page.type_text("These two lines want a name")
+        .expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddThread") == 1)
+        .unwrap_or_else(|why| panic!("the comment: {why:?}; {}", said(&page)));
+    let sent = sent_variables(&gh, "AddThread", 0);
+    assert_eq!(
+        (sent["startLine"].as_u64(), sent["line"].as_u64()),
+        (Some(39), Some(41))
+    );
+    assert_eq!(
+        (sent["startSide"].as_str(), sent["side"].as_str()),
+        (Some("RIGHT"), Some("RIGHT"))
+    );
+    // A line that was taken away is a comment on the side that was: LEFT, by its number before the change.
+    page.wait_for(WITHIN, |page| !page.says("Comment on lines 39 to 41"))
+        .expect("put away");
+    caret_on(&mut page, "if self.count(key) > LIMIT {");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 36"))
+        .unwrap_or_else(|why| panic!("the field of the old line: {why:?}; {}", said(&page)));
+    page.type_text("Keep the old check").expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddThread") == 2)
+        .unwrap_or_else(|why| panic!("the second comment: {why:?}; {}", said(&page)));
+    let sent = sent_variables(&gh, "AddThread", 1);
+    assert_eq!(
+        (sent["line"].as_u64(), sent["side"].as_str()),
+        (Some(36), Some("LEFT"))
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn shift_down_selects_lines_of_the_read_only_diff_and_enter_comments_on_them() {
+    let (_gh, _session, mut page) = open_limits();
+    caret_on(&mut page, "let used = ");
+    page.press("shift+down").expect("shift and down");
+    page.press("shift+down").expect("shift and down");
+    page.advance(0.2).expect("a moment");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on lines 39 to 41"))
+        .unwrap_or_else(|why| panic!("the field of three lines: {why:?}; {}", said(&page)));
+    // The words go in the field and not in the document.
+    page.wait_for(WITHIN, |page| {
+        typing_in_field(
+            page,
+            &talk_field("acme/api#231:src/api/limits.rs:right:39-41"),
+        )
+    })
+    .unwrap_or_else(|why| panic!("the keyboard: {why:?}; {:?}", page.focus()));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_is_put_away_with_escape_and_its_words_are_kept_for_its_place() {
+    let (gh, _session, mut page) = open_limits();
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .expect("the field");
+    page.type_text("Half a thought").expect("the words");
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("put away: {why:?}; {}", said(&page)));
+    assert_eq!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(pencere_view::Id::named("diff"))
+    );
+    // Still in the diff (Esc did not go back), nothing was sent, and the words wait where they were written.
+    assert!(page.says("Previous file"), "{}", said(&page));
+    assert_eq!(gh.times("AddThread"), 0);
+    page.press("enter").expect("enter again");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .expect("the field again");
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    assert_eq!(page.field(&talk_field(slot)), Some("Half a thought"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn shift_c_goes_from_conversation_to_conversation_and_enter_answers_in_the_one_it_is_in() {
+    let (gh, _session, mut page) = open_limits();
+    // The resolved one is shown first: it is gone to as the others are.
+    page.click("talk-show:PRRT_231_c").expect("Show");
+    page.wait_for(WITHIN, |page| page.says("Unresolve conversation"))
+        .expect("shown");
+    page.press("shift+c").expect("shift and c");
+    page.advance(0.4).expect("the code moves");
+    assert_eq!(page.focus(), pencere_drive::headless::Focus::Page);
+    // Enter answers the one that is framed: the first of them, the resolved one (line 3).
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        typing_in_field(page, &talk_field("reply:PRRT_231_c"))
+    })
+    .unwrap_or_else(|why| {
+        panic!(
+            "the answer's field: {why:?}; {:?} bounds {:?} (c: {}, a: {})",
+            page.focus(),
+            page.bounds(&talk_field("reply:PRRT_231_c")),
+            typing_in_field(&page, &talk_field("reply:PRRT_231_c")),
+            typing_in_field(&page, &talk_field("reply:PRRT_231_a"))
+        )
+    });
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| {
+        page.focus() == pencere_drive::headless::Focus::Page
+    })
+    .expect("the keyboard is not in the field");
+    // The next one is the open one: its answer waits in the review once it is sent.
+    page.press("shift+c").expect("shift and c");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        typing_in_field(page, &talk_field("reply:PRRT_231_a"))
+    })
+    .unwrap_or_else(|why| panic!("the answer's field: {why:?}; {:?}", page.focus()));
+    page.type_text("Agreed.").expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddReply") == 1)
+        .unwrap_or_else(|why| panic!("the answer: {why:?}; {}", said(&page)));
+    // The review that waits (PRR_231_pending) takes it: none is begun.
+    let sent = sent_variables(&gh, "AddReply", 0);
+    assert_eq!(sent["thread"], "PRRT_231_a");
+    assert_eq!(sent["review"], "PRR_231_pending");
+    assert_eq!(sent["body"], "Agreed.");
+    assert_eq!(gh.times("StartReview"), 0);
+    // The answer is sent, its words are gone and the keyboard is the code's again.
+    page.advance(0.6).expect("a moment");
+    assert_eq!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(pencere_view::Id::named("diff"))
+    );
+    // Esc in a conversation goes back to the code and not to the pull request.
+    page.press("shift+c").expect("shift and c");
+    page.press("escape").expect("escape");
+    page.advance(0.3).expect("a moment");
+    assert!(page.says("Previous file"), "{}", said(&page));
+    assert_eq!(
+        page.focus(),
+        pencere_drive::headless::Focus::Editor(pencere_view::Id::named("diff"))
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_answer_is_a_row_while_it_is_empty_and_away_and_a_box_of_lines_while_it_has_words_or_the_keyboard()
+ {
+    let (_gh, _session, mut page) = open_limits();
+    let field = talk_field("reply:PRRT_231_a");
+    // (The conversation of line 38 is below the first screen: Shift+C goes to it, past the one on line 3.)
+    page.press("shift+c").expect("shift and c");
+    page.press("shift+c").expect("shift and c");
+    page.advance(0.8).expect("the scroll");
+    let height = |page: &Page, name: &str| page.bounds(name).map(|at| at.h);
+    let top = |page: &Page, name: &str| page.bounds(name).map(|at| at.y);
+    // Empty and away: the page's own box, one row high; the two buttons stand at its top.
+    assert_eq!(height(&page, "talk-answer:PRRT_231_a"), Some(28.0));
+    assert!(page.bounds(&field).is_none());
+    // (Reply is dim while nothing is written: it has no place of its own to be pressed at.)
+    let resolve = top(&page, "talk-resolve:PRRT_231_a");
+    assert!(resolve.is_some());
+    // The pointer takes the keyboard into it: a box of lines with room inside (63 at the least, 10 and 6 of
+    // padding), and the buttons have not moved.
+    page.click("talk-answer:PRRT_231_a")
+        .expect("the box of the answer");
+    page.wait_for(WITHIN, |page| typing_in_field(page, &field))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {:?}", page.focus()));
+    page.advance(0.5).expect("the zone is measured");
+    let at = page.bounds(&field).expect("the field");
+    assert!(at.h >= 63.0 - 12.0 - 2.0, "{at:?}");
+    assert!(page.bounds("talk-answer:PRRT_231_a").is_none());
+    assert_eq!(top(&page, "talk-resolve:PRRT_231_a"), resolve);
+    // Esc with nothing written: small again.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| {
+        height(page, "talk-answer:PRRT_231_a") == Some(28.0)
+    })
+    .unwrap_or_else(|why| panic!("small again: {why:?}; {}", said(&page)));
+    // With words in it the box stays a box when the keyboard goes: they are never taken out of it.
+    page.click("talk-answer:PRRT_231_a")
+        .expect("the box of the answer");
+    page.wait_for(WITHIN, |page| typing_in_field(page, &field))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {:?}", page.focus()));
+    page.type_text("Half a thought").expect("the words");
+    page.press("escape").expect("escape");
+    page.advance(0.5).expect("a moment");
+    assert!(
+        page.bounds("talk-answer:PRRT_231_a").is_none(),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(page.field(&field), Some("Half a thought"));
+    assert_eq!(top(&page, "talk-resolve:PRRT_231_a"), resolve);
+    // Reply is no longer dim, and stands at the same top.
+    assert_eq!(top(&page, "talk-reply:PRRT_231_a"), resolve);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_conversation_is_resolved_and_opened_again_once_each_by_the_key_and_by_the_pointer() {
+    let (gh, _session, mut page) = open_limits();
+    // The pointer: a resolved one that is shown opens again.
+    page.click("talk-show:PRRT_231_c").expect("Show");
+    page.wait_for(WITHIN, |page| pressable(page, "talk-resolve:PRRT_231_c"))
+        .expect("Unresolve conversation");
+    page.click("talk-resolve:PRRT_231_c")
+        .expect("Unresolve conversation");
+    page.wait_for(WITHIN, |_| gh.times("UnresolveThread") == 1)
+        .unwrap_or_else(|why| panic!("opened again: {why:?}; {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "UnresolveThread", 0)["thread"],
+        "PRRT_231_c"
+    );
+    // The key: the conversation framed (the first that is not resolved: the one on line 3 is shown, and is the
+    // first) is resolved.
+    page.press("shift+c").expect("shift and c");
+    page.press("shift+c").expect("shift and c");
+    page.press("shift+r").expect("shift and r");
+    page.wait_for(WITHIN, |_| gh.times("ResolveThread") == 1)
+        .unwrap_or_else(|why| panic!("resolved: {why:?}; {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "ResolveThread", 0)["thread"],
+        "PRRT_231_a"
+    );
+    page.advance(0.6).expect("a moment");
+    assert_eq!(
+        (gh.times("ResolveThread"), gh.times("UnresolveThread")),
+        (1, 1)
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_that_waits_is_taken_out_after_asking_and_only_the_persons_own_has_the_button() {
+    let (gh, _session, mut page) = open_limits();
+    // Only the person's own comment that waits has Delete: one in the open conversation, none elsewhere.
+    assert!(
+        pressable(&page, "talk-delete:PRRC_231_a3"),
+        "{}",
+        said(&page)
+    );
+    assert!(
+        !pressable(&page, "talk-delete:PRRC_231_a1"),
+        "{}",
+        said(&page)
+    );
+    page.press("shift+c").expect("shift and c");
+    page.press("backspace").expect("backspace");
+    page.wait_for(WITHIN, |page| page.says("Delete this comment?"))
+        .unwrap_or_else(|why| panic!("it asks: {why:?}; {}", said(&page)));
+    assert_eq!(gh.times("DeletePending"), 0);
+    page.click("ask-dialog1/action/cancel").expect("Cancel");
+    page.wait_for(WITHIN, |page| !page.says("Delete this comment?"))
+        .expect("the question is gone");
+    assert_eq!(gh.times("DeletePending"), 0);
+    // Yes, with the pointer: one write, the comment's own id.
+    page.click("talk-delete:PRRC_231_a3").expect("Delete");
+    page.wait_for(WITHIN, |page| page.says("Delete this comment?"))
+        .expect("it asks");
+    page.click("ask-dialog2/action/yes").expect("Delete");
+    page.wait_for(WITHIN, |_| gh.times("DeletePending") == 1)
+        .unwrap_or_else(|why| panic!("taken out: {why:?}; {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "DeletePending", 0)["comment"],
+        "PRRC_231_a3"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_file_is_marked_viewed_by_the_key_and_the_column_ticks_it() {
+    let (gh, _session, mut page) = open_limits();
+    assert!(page.says("1 / 6 viewed"), "{}", said(&page));
+    page.press("shift+v").expect("shift and v");
+    page.wait_for(WITHIN, |_| gh.times("MarkViewed") == 1)
+        .unwrap_or_else(|why| panic!("viewed: {why:?}; {}", said(&page)));
+    let sent = sent_variables(&gh, "MarkViewed", 0);
+    assert_eq!(sent["path"], "src/api/limits.rs");
+    assert_eq!(sent["pull"], "PR_acme_api_231");
+    page.wait_for(WITHIN, |page| page.says("2 / 6 viewed"))
+        .unwrap_or_else(|why| panic!("ticked: {why:?}; {}", said(&page)));
+    // A file that is viewed is marked not viewed by the same button (mod.rs, which GitHub says is viewed).
+    page.click("column:2").expect("the second file");
+    page.wait_for(WITHIN, |page| {
+        page.says("mod.rs") && pressable(page, "diff-viewed")
+    })
+    .expect("the file");
+    page.click("diff-viewed").expect("Viewed");
+    page.wait_for(WITHIN, |_| gh.times("UnmarkViewed") == 1)
+        .unwrap_or_else(|why| panic!("not viewed: {why:?}; {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "UnmarkViewed", 0)["path"],
+        "src/api/mod.rs"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_conversation_of_the_panel_opens_the_diff_at_its_line_and_one_whose_code_changed_does_not() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    // Shift+C takes the panel to the conversation, and the keyboard into the first block: Enter opens it.
+    page.press("shift+c").expect("shift and c");
+    page.wait_for(WITHIN, |page| pressable(page, "thread:PRRT_231_a"))
+        .unwrap_or_else(|why| panic!("the block: {why:?}; {}", said(&page)));
+    page.advance(0.8).expect("the scroll");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("Resolve conversation")
+    })
+    .unwrap_or_else(|why| panic!("the diff: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("a moment");
+    // The caret is on line 42 of the new file, and the keyboard is in the conversation: Enter answers it.
+    let editor = page.editor("diff").expect("the editor");
+    let text = page.editor_text("diff").expect("the document");
+    let line = text.find("return Decision::Refuse {").expect("line 42");
+    assert!(
+        editor.main().head + 20 >= line && editor.main().head <= line + 30,
+        "{:?} at {line}",
+        editor.main()
+    );
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        typing_in_field(page, &talk_field("reply:PRRT_231_a"))
+    })
+    .unwrap_or_else(|why| panic!("the answer: {why:?}; {:?}", page.focus()));
+    // A conversation whose code has changed since has nowhere to go to.
+    let (_gh, _session, mut page) = open_inbox(AUDIT);
+    open_panel(&mut page, AUDIT, "Waiting for");
+    page.press("shift+c").expect("shift and c");
+    page.wait_for(WITHIN, |page| pressable(page, "thread:PRRT_235_a"))
+        .unwrap_or_else(|why| panic!("the block: {why:?}; {}", said(&page)));
+    assert!(!pressable(&page, "thread:PRRT_235_b"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_places_of_the_top_and_the_file_do_not_move_from_file_to_file_or_under_a_field() {
+    let (_gh, _session, mut page) = open_limits();
+    // (A button that is dim has no name on the page: the second and third files have both steps.)
+    let names = [
+        "diff-back",
+        "diff-pending",
+        "diff-github",
+        "diff-viewed",
+        "diff-previous",
+        "diff-next",
+        "diff-files",
+    ];
+    let places = |page: &Page| -> Vec<Option<(f32, f32, f32, f32)>> {
+        names
+            .iter()
+            .map(|name| page.bounds(name).map(|r| (r.x, r.y, r.w, r.h)))
+            .collect()
+    };
+    page.press("n").expect("n");
+    page.wait_for(WITHIN, |page| {
+        page.says("mod.rs") && page.editor_text("diff").is_some_and(|t| t.contains("pub"))
+    })
+    .expect("the second file");
+    page.advance(0.3).expect("a moment");
+    let before = places(&page);
+    assert!(before.iter().all(Option::is_some), "{before:?}");
+    // The third file (new, one column), and a field under a line of it.
+    page.press("n").expect("n");
+    page.wait_for(WITHIN, |page| {
+        page.says("New file") && page.editor_text("diff").is_some_and(|t| t.contains("pub"))
+    })
+    .expect("the third file");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(places(&page), before);
+    caret_on(&mut page, "pub");
+    page.press("enter").expect("enter");
+    page.advance(0.4).expect("a moment");
+    assert_eq!(places(&page), before);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_new_file_has_one_column_of_numbers_and_a_narrow_page_has_no_column_of_files() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 3);
+    page.wait_for(WITHIN, |page| {
+        page.says("New file") && page.editor_text("diff").is_some_and(|t| !t.is_empty())
+    })
+    .unwrap_or_else(|why| panic!("the new file: {why:?}; {}", said(&page)));
+    page.advance(0.4).expect("a moment");
+    // Only the number after the change: the widget of a line has one number and the mark.
+    let text = said(&page);
+    // (The spaces of the numbers are no-break spaces.)
+    let one = "|    3 |+ |".replace(' ', "\u{a0}");
+    let two = "|    3 |    3 |".replace(' ', "\u{a0}");
+    assert!(text.contains(&one), "{text}");
+    assert!(!text.contains(&two), "{text}");
+    assert!(page.bounds("diff-files").is_some());
+    // The same file on a narrow page: the column is not there, and P and N go between the files.
+    let (_gh, _session, mut page) = open_lists(PANE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.press("d").expect("d");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|t| t.contains("pub struct Limiter"))
+    })
+    .expect("the diff");
+    assert!(page.bounds("diff-files").is_none());
+    assert!(pressable(&page, "diff-next"));
 }
 
 // --- The Inbox and what is written to GitHub -------------------------------------------------------
@@ -2679,10 +3227,14 @@ fn a_review_begun_and_empty_is_sent_and_thrown_away_all_the_same() {
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn on_your_own_pull_request_review_is_pressed_and_takes_a_comment_alone() {
     let (gh, _session, mut page) = open_lists(WIDE);
-    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    // (Her own pull request that nothing waits in: the fourth line down.)
+    for _ in 0..4 {
+        page.press("j").expect("j");
+    }
+    open_panel(&mut page, "#227", "No unresolved conversations");
     assert!(pressable(&page, "panel-review"), "{}", said(&page));
     page.press("v").expect("v");
-    page.wait_for(WITHIN, |page| page.says("Review acme/api #231"))
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #227"))
         .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
     // Approve and Request changes are dim, and neither the arrows nor the pointer choose them.
     assert!(
@@ -2696,7 +3248,7 @@ fn on_your_own_pull_request_review_is_pressed_and_takes_a_comment_alone() {
     page.advance(0.3).expect("a moment");
     assert!(page.says("--comment"), "{}", said(&page));
     assert!(!page.says("--approve") && !page.says("--request-changes"));
-    let editor = compose_editor("review:acme/api#231");
+    let editor = compose_editor("review:acme/api#227");
     page.press("tab").expect("tab");
     page.wait_for(WITHIN, |page| typing_in(page, &editor))
         .expect("the words");

@@ -62,10 +62,19 @@
            "login": "mert"
           },
           "createdAt": "2026-11-10T09:00:00Z",
-          "body": "Flush every 1000 rows, not every row."
+          "body": "Flush every 1000 rows, not every row.",
+          "id": "PRRC_235_a1",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
-       }
+       },
+       "id": "PRRT_235_a",
+       "diffSide": "RIGHT",
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": false
       },
       {
        "isResolved": false,
@@ -80,10 +89,19 @@
            "login": "mert"
           },
           "createdAt": "2026-11-10T09:10:00Z",
-          "body": "This can be a const."
+          "body": "This can be a const.",
+          "id": "PRRC_235_b1",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
-       }
+       },
+       "id": "PRRT_235_b",
+       "diffSide": "RIGHT",
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": false
       },
       {
        "isResolved": false,
@@ -98,10 +116,19 @@
            "login": "mert"
           },
           "createdAt": "2026-11-10T09:20:00Z",
-          "body": "Say which format it writes."
+          "body": "Say which format it writes.",
+          "id": "PRRC_235_c1",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
-       }
+       },
+       "id": "PRRT_235_c",
+       "diffSide": "RIGHT",
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": false
       }
      ]
     },

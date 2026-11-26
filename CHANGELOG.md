@@ -72,6 +72,14 @@
   the pull request ("2 pending comments") and in the review form, which has Discard review (`⌘⌫`, it asks first)
   and sends it with Submit review. Review is pressed on your own pull request too, where GitHub takes a comment
   alone: Approve and Request changes are dim and say why.
+- **Comments on the diff.** `Enter` on a line (or on the lines selected with `Shift+Up` and `Shift+Down`, or the
+  plus in the gutter) opens a field under it; `⌘Enter` adds the comment to your review, `Esc` puts it away and
+  keeps the words. A conversation stands under its line: answer it (`Enter`, `⌘Enter`), resolve it (`Shift+R`),
+  take out a comment of yours that waits (`Backspace`, it asks first). A resolved one is a line until it is shown.
+  `Shift+C` goes from conversation to conversation, and a click on one in the pull request opens the diff at its
+  line.
+- **Viewed and the files.** `Shift+V` marks the file viewed on GitHub, and a column of the files (in a pane
+  wide enough) shows which are, with a mark on the ones that have conversations.
 
 ### Fixed
 

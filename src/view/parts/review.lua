@@ -85,6 +85,15 @@ function review.close()
 	return u:focus(nil)
 end
 
+-- Cancel: the form is put away, and the diff it was begun from (where it was) is on the page again.
+function review.cancel()
+	local reply = review.close()
+	if act.diff_unpark ~= nil then
+		return b.merge(reply, act.diff_unpark())
+	end
+	return reply
+end
+
 -- Chooses the verdict that is `way` (1, -1) from the one chosen, as far as there are some.
 function review.choose(way, detail)
 	if R.open == nil then
@@ -167,6 +176,9 @@ function review.send(detail)
 		if R.open == id then
 			R.open = nil
 		end
+		if act.diff_forget_parked ~= nil then
+			act.diff_forget_parked()
+		end
 		kit.toast(verdict == "approve" and "Approved" or verdict == "changes" and "Changes requested" or "Review sent", "ok")
 		act.panel_refresh()
 		act.refresh()
@@ -195,6 +207,9 @@ local function discard(detail)
 		R.verdicts[id], R.problems[id] = nil, nil
 		if R.open == id then
 			R.open = nil
+		end
+		if act.diff_forget_parked ~= nil then
+			act.diff_forget_parked()
 		end
 		kit.toast("Review discarded", "ok")
 		act.panel_refresh()
@@ -268,7 +283,7 @@ function review.key(event, detail)
 		return typed
 	end
 	if event.key == "escape" and plain then
-		return review.close()
+		return review.cancel()
 	elseif plain and event.key == "left" then
 		return review.choose(-1, detail)
 	elseif plain and event.key == "right" then
@@ -283,7 +298,7 @@ end
 -- What a press on a part of the form does. Nil where it is not the form's.
 function review.press(id, detail)
 	if id == "review-cancel" then
-		return review.close()
+		return review.cancel()
 	elseif id == "review-send" then
 		return review.send(detail)
 	elseif id == "review-discard" then

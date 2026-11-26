@@ -325,6 +325,8 @@ function panel.refresh()
 	end
 end
 act.panel_refresh = panel.refresh
+act.panel_detail = panel.detail
+act.panel_info = panel.info
 act.panel_show = panel.show
 
 -- Before each render: the panel follows the cursor once it rests on another line, and asks again when
@@ -405,6 +407,17 @@ function panel.to_conversation()
 	end
 	kit.scroll_to(SCROLL, math.max((kit.offset(SCROLL) or 0) + at.y - box.y - 12, 0), true)
 	return true
+end
+
+-- The id of the first conversation on the code that can be gone to (not resolved, its code unchanged), or nil.
+function panel.first_thread()
+	local detail = panel.detail()
+	for _, thread in (detail ~= nil and detail.threads) or {} do
+		if not thread.outdated and thread.line ~= nil and thread.id ~= nil then
+			return "thread:" .. thread.id
+		end
+	end
+	return nil
 end
 
 -- Takes the box to the field of the comment, at its end.
@@ -776,6 +789,24 @@ function panel.next_check()
 	return true
 end
 
+-- The diff of the file a conversation on the code is on, at its line, with the keyboard in the conversation.
+function panel.open_thread(id)
+	local detail = panel.detail()
+	if P.open == nil or detail == nil or detail.files == nil or detail.codeThreads == nil then
+		return true
+	end
+	for _, thread in detail.codeThreads do
+		if thread.id == id and not thread.outdated then
+			for index, file in detail.files do
+				if file.path == thread.path then
+					return diff.show(P.open, detail.files, index, { side = thread.side, line = thread.line }, thread.id)
+				end
+			end
+		end
+	end
+	return true
+end
+
 -- The diff of the pull request open, from its first file (`n` and `p` go on from there).
 function panel.open_diff()
 	local detail = panel.detail()
@@ -802,6 +833,8 @@ function panel.press(id)
 			return diff.show(P.open, detail.files, index)
 		end
 		return true
+	elseif string.sub(id, 1, 7) == "thread:" then
+		return panel.open_thread(string.sub(id, 8))
 	elseif id == "panel-unresolved" then
 		panel.to_conversation()
 		return true

@@ -56,73 +56,137 @@
     "reviewThreads": {
      "nodes": [
       {
+       "id": "PRRT_231_a",
        "isResolved": false,
        "isOutdated": false,
        "path": "src/api/limits.rs",
        "line": 42,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "startDiffSide": null,
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": false,
        "comments": {
         "totalCount": 3,
         "nodes": [
          {
+          "id": "PRRC_231_a1",
           "author": {
            "login": "deniz"
           },
           "createdAt": "2026-11-09T10:00:00Z",
-          "body": "This 600 should come from the plan, not a constant."
+          "body": "This 600 should come from the plan, not a constant.",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
+         },
+         {
+          "id": "PRRC_231_a2",
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-09T10:30:00Z",
+          "body": "It is the free plan's. The others read theirs from the key.",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
+         },
+         {
+          "id": "PRRC_231_a3",
+          "author": {
+           "login": "ada"
+          },
+          "createdAt": "2026-11-10T08:00:00Z",
+          "body": "Then say so in the doc comment: I will read it from Plan::of(key) here.",
+          "state": "PENDING",
+          "viewerDidAuthor": true
          }
         ]
        }
       },
       {
+       "id": "PRRT_231_b",
        "isResolved": false,
        "isOutdated": false,
        "path": "src/api/window.rs",
        "line": 18,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "startDiffSide": null,
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": false,
        "comments": {
         "totalCount": 1,
         "nodes": [
          {
+          "id": "PRRC_231_b1",
           "author": {
            "login": "deniz"
           },
           "createdAt": "2026-11-09T10:05:00Z",
-          "body": "Reset the window on the minute, not on the first hit."
+          "body": "Reset the window on the minute, not on the first hit.",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
        }
       },
       {
+       "id": "PRRT_231_c",
        "isResolved": true,
        "isOutdated": false,
-       "path": "src/lib.rs",
-       "line": 1,
+       "path": "src/api/limits.rs",
+       "line": 3,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "startDiffSide": null,
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": false,
+       "viewerCanUnresolve": true,
        "comments": {
         "totalCount": 1,
         "nodes": [
          {
+          "id": "PRRC_231_c1",
           "author": {
            "login": "mert"
           },
           "createdAt": "2026-11-06T10:00:00Z",
-          "body": "Fixed."
+          "body": "Take impl Write here, so that the tests write to a Vec.",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
        }
       },
       {
+       "id": "PRRT_231_d",
        "isResolved": true,
        "isOutdated": false,
        "path": "src/lib.rs",
        "line": 1,
+       "startLine": null,
+       "diffSide": "RIGHT",
+       "startDiffSide": null,
+       "subjectType": "LINE",
+       "viewerCanReply": true,
+       "viewerCanResolve": false,
+       "viewerCanUnresolve": true,
        "comments": {
         "totalCount": 1,
         "nodes": [
          {
+          "id": "PRRC_231_d1",
           "author": {
            "login": "mert"
           },
           "createdAt": "2026-11-06T10:00:00Z",
-          "body": "Fixed."
+          "body": "Fixed.",
+          "state": "SUBMITTED",
+          "viewerDidAuthor": false
          }
         ]
        }
@@ -191,37 +255,43 @@
        "path": "src/api/limits.rs",
        "additions": 120,
        "deletions": 4,
-       "changeType": "MODIFIED"
+       "changeType": "MODIFIED",
+       "viewerViewedState": "UNVIEWED"
       },
       {
        "path": "src/api/mod.rs",
        "additions": 12,
        "deletions": 9,
-       "changeType": "MODIFIED"
+       "changeType": "MODIFIED",
+       "viewerViewedState": "VIEWED"
       },
       {
        "path": "src/api/window.rs",
        "additions": 22,
        "deletions": 0,
-       "changeType": "ADDED"
+       "changeType": "ADDED",
+       "viewerViewedState": "UNVIEWED"
       },
       {
        "path": "tests/limits.rs",
        "additions": 56,
        "deletions": 0,
-       "changeType": "ADDED"
+       "changeType": "ADDED",
+       "viewerViewedState": "UNVIEWED"
       },
       {
        "path": "docs/usage-page.md",
        "additions": 3,
        "deletions": 14,
-       "changeType": "MODIFIED"
+       "changeType": "MODIFIED",
+       "viewerViewedState": "UNVIEWED"
       },
       {
        "path": "Cargo.toml",
        "additions": 1,
        "deletions": 4,
-       "changeType": "MODIFIED"
+       "changeType": "MODIFIED",
+       "viewerViewedState": "UNVIEWED"
       }
      ]
     },
@@ -265,7 +335,17 @@
     },
     "headRefOid": "7a412252dac4022a936f14252361c8b3cb22d94e",
     "viewerCanClose": true,
-    "viewerCanReopen": false
+    "viewerCanReopen": false,
+    "pending": {
+     "nodes": [
+      {
+       "id": "PRR_231_pending",
+       "comments": {
+        "totalCount": 1
+       }
+      }
+     ]
+    }
    },
    "viewerPermission": "WRITE",
    "mergeCommitAllowed": true,
