@@ -6,12 +6,14 @@
 //! test says what `bateri` answers without running it.
 //!
 //!   agents     which agents are installed, and the command that starts one
+//!   branch     the check of the name of a branch
 //!   handoff    the file of the pull request or the issue, and the prompt that names it
 //!   bateri     the pane that runs the agent, and the wait for its end
 //!   runner     the way a program is run
 
 pub mod agents;
 pub mod bateri;
+pub mod branch;
 pub mod handoff;
 pub mod runner;
 

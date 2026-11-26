@@ -56,7 +56,7 @@ pull requests, what waits for a review, the unread notifications, the issues), `
 list last came) and `generation`.
 
 A group is `key` (`mine:needs`, `mine:ready`, `mine:review`, `mine:draft`, `mine:merged`,
-`mine:closed`, `reviews:you`, `reviews:teams`, `reviews:done`, `inbox:unread`, `inbox:read`, and an
+`mine:closed`, `reviews:you`, `reviews:teams`, `reviews:reviewed`, `inbox:unread`, `inbox:read`, and an
 issue's status as `issues:<name>`), `name`, `count`, `folded` and `rows` (none where it is folded).
 
 A row is `id` (`owner/repo#number`, a notification's `thread:<id>`), `kind` (`pr`, `issue`,
@@ -95,7 +95,7 @@ oldest first, at most 30: `kind` (`comment` or `review`), `author`, `at`, `state
 
 ### `issue`
 
-One issue in full. Params and the first members as `pull`; then `state` (`open` or `closed`), `author`,
+One issue in full. Params and the first members as `pull`; then `state` (`open` or `closed`), `author`, `created`,
 `outside` (as in `pull`), `labels` (`name`, `color`), `assignees`, `status` and `milestone` (left out where there are none), `body`,
 `bodyCut`, `conversation`, `subIssues` and `pulls` (the pull requests that close it): each `repo`, `number`,
 `title`, `state`. The last two are asked after the rest, and are empty where GitHub does not tell them.
@@ -174,7 +174,7 @@ is more of the log before or after them). At most 8 MiB of the log is read.
 
 The change of one file of a pull request. Params: `repo`, `number`, `path` (the file's path in the pull
 request: it is looked for in GitHub's list of the files, three pages of a hundred at the most, and is never
-an argument of a command). Result: `path`, `status` (`added`, `modified`, `removed`, `renamed`...),
+an argument of a command). Result: `path`, `status` (`added`, `modified`, `removed`, `renamed`, and the like),
 `additions`, `deletions`, `previous` (the path it had, where it was renamed), `tooLarge` and `lines`. A
 line is `kind` (`hunk`, the `@@` line; `add`; `del`; `ctx`; `note`, the words of `\ No newline at end of
 file`), `old` and `new` (the numbers the line had before and has after, where it has them) and `text`

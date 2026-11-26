@@ -92,7 +92,7 @@ struct StartedMessage {
     context: String,
 }
 
-/// The most checks whose logs go in the file.
+/// The most checks whose logs go in the file (all that failed are named).
 const LOGS_MOST: usize = 3;
 
 fn talk_of(entries: &[crate::model::detail::Entry]) -> Vec<Talk> {
@@ -115,13 +115,15 @@ fn item_of_pull(session: &Session, detail: &PullDetail) -> Item {
         .rows
         .iter()
         .filter(|row| row.state == "fail")
-        .take(LOGS_MOST)
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
+            // (Every check that failed is named; the logs asked for are the first few.)
             let lines = match row.job {
-                Some(job) => session
+                Some(job) if index < LOGS_MOST => session
                     .failure_log(&detail.repo, job)
                     .map(|excerpt| excerpt.lines)
                     .unwrap_or_default(),
+                Some(_) => Vec::new(),
                 None if !row.says.is_empty() => vec![row.says.clone()],
                 None => Vec::new(),
             };
@@ -270,11 +272,11 @@ fn start(session: &Session, params: Hand) -> Result<StartedMessage, Failure> {
     if let Some(state) = state {
         // (What the person chose is kept for the next form, and the files of runs long past are put
         // away; neither is worth failing a start for.)
-        let mut kept = prefs::load(state);
-        kept.agent = Some(agent.id().to_owned());
-        kept.folder = Some(folder.id().to_owned());
-        kept.place = Some(params.place);
-        let _ = prefs::save(state, &kept);
+        let _ = prefs::update(state, |kept| {
+            kept.agent = Some(agent.id().to_owned());
+            kept.folder = Some(folder.id().to_owned());
+            kept.place = Some(params.place);
+        });
         handoff::prune(state, session.now(), &[]);
     }
     Ok(StartedMessage {

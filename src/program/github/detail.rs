@@ -23,14 +23,14 @@ statusCheckRollup { state contexts(first: 100) { nodes { __typename \
 ... on CheckRun { name status conclusion databaseId detailsUrl } \
 ... on StatusContext { context state description targetUrl } } } } \
 files(first: 100) { totalCount nodes { path additions deletions changeType } } \
-comments(first: 30) { nodes { author { login } createdAt body } } \
-reviews(first: 30) { nodes { author { login } createdAt state body } } } } }";
+comments(last: 30) { nodes { author { login } createdAt body } } \
+reviews(last: 30) { nodes { author { login } createdAt state body } } } } }";
 
 const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
 authorAssociation author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
 milestone { title } status { name } \
-comments(first: 30) { nodes { author { login } createdAt body } } } } }";
+comments(last: 30) { nodes { author { login } createdAt body } } } } }";
 
 /// What an agent is handed of a pull request that the panel does not show: the conversations on the code
 /// that are not resolved, each with its first comments.
@@ -42,7 +42,7 @@ comments(first: 6) { nodes { author { login } body } } } } } } }";
 const DISCUSSION: &str = "query DiscussionDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { discussion(number: $number) { id number title url body createdAt \
 category { name } author { login } answer { id } \
-comments(first: 30) { nodes { author { login } createdAt body } } } } }";
+comments(last: 30) { nodes { author { login } createdAt body } } } } }";
 
 const LINKS: &str = "query IssueLinks($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { \
@@ -230,7 +230,9 @@ fn entries(comments: Vec<Entry>, mut reviews: Vec<Entry>) -> Vec<Entry> {
     let mut all = comments;
     all.append(&mut reviews);
     all.sort_by(|a, b| a.at.cmp(&b.at));
-    all.truncate(ENTRIES_MOST);
+    // (The last ones are kept: what the person wrote just now is among them, and is the one to see.)
+    let older = all.len().saturating_sub(ENTRIES_MOST);
+    all.drain(..older);
     all
 }
 

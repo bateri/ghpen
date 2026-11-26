@@ -63,6 +63,22 @@ pub fn save(dir: &Path, prefs: &Prefs) -> Result<(), String> {
     std::fs::rename(&part, dir.join("prefs.json")).map_err(|why| why.to_string())
 }
 
+/// Changes what is kept in `dir`: read, changed by `change` and written back, one at a time (the page
+/// can ask for two of them together, and neither is to be lost).
+///
+/// # Errors
+///
+/// The words of why it could not be written.
+pub fn update(dir: &Path, change: impl FnOnce(&mut Prefs)) -> Result<(), String> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = load(dir);
+    change(&mut kept);
+    save(dir, &kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +104,20 @@ mod tests {
         assert_eq!(load(dir.path()), Prefs::default());
         std::fs::write(dir.path().join("prefs.json"), "not json").unwrap();
         assert_eq!(load(dir.path()), Prefs::default());
+    }
+
+    #[test]
+    fn changes_made_together_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::thread::scope(|scope| {
+            scope.spawn(|| update(&state, |kept| kept.panel = Some(300)).unwrap());
+            scope.spawn(|| update(&state, |kept| kept.list = Some("issues".to_owned())).unwrap());
+            scope.spawn(|| update(&state, |kept| kept.agent = Some("codex".to_owned())).unwrap());
+        });
+        let kept = load(&state);
+        assert_eq!(kept.panel, Some(300));
+        assert_eq!(kept.list.as_deref(), Some("issues"));
+        assert_eq!(kept.agent.as_deref(), Some("codex"));
     }
 }

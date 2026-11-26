@@ -166,7 +166,8 @@ impl Client {
             .filter(|resource| resource.get("remaining").and_then(Value::as_u64) == Some(0))
             .filter_map(|resource| resource.get("reset").and_then(Value::as_u64))
             .max();
-        spent.or_else(|| resources.get("graphql")?.get("reset")?.as_u64())
+        // (Where no resource is spent it is a secondary limit, which has no reset of its own.)
+        spent
     }
 
     /// Asks GitHub's GraphQL the operation `name` of `query`, with `variables`, and gives its `data`.
@@ -190,7 +191,14 @@ impl Client {
             .collect();
         let ran = self.run(&args, Some(&body), LIST_SECONDS, stopped)?;
         let answer: Option<Value> = serde_json::from_str(&ran.out).ok();
-        if !ran.ok {
+        // (`gh` ends with 1 where the answer has `errors`, with the `data` that could be had beside them:
+        // that is the answer of an organization that wants SAML for some of its repositories, and what
+        // can be read is shown.)
+        let partial = answer
+            .as_ref()
+            .and_then(|answer| answer.get("data"))
+            .is_some_and(|data| !data.is_null());
+        if !ran.ok && !partial {
             // (A refused call's body is on stdout as well as its words on stderr.)
             return Err(self.refused(&ran, stopped));
         }
@@ -410,6 +418,43 @@ mod tests {
         assert_eq!(
             none.viewer(&|| false),
             Err(Problem::Failed("Field 'x' doesn't exist".to_owned()))
+        );
+    }
+
+    #[test]
+    fn partial_data_is_taken_where_gh_ended_with_one_as_it_does_for_errors() {
+        let partial = Client::new(Scripted::new(vec![said(
+            false,
+            r#"{"data":{"viewer":{"login":"ada"}},"errors":[{"message":"Resource protected by organization SAML enforcement"}]}"#,
+            "gh: Resource protected by organization SAML enforcement",
+        )]));
+        assert_eq!(partial.viewer(&|| false).unwrap(), "ada");
+        // (A call GitHub refused has no data: its words are the reason.)
+        let refused = Client::new(Scripted::new(vec![said(
+            false,
+            r#"{"message":"Bad credentials"}"#,
+            "gh: Bad credentials (HTTP 401)",
+        )]));
+        assert!(matches!(
+            refused.viewer(&|| false),
+            Err(Problem::SignedOut(_))
+        ));
+    }
+
+    #[test]
+    fn a_limit_that_spends_no_resource_is_told_with_no_hour() {
+        let reset = r#"{"resources":{"core":{"remaining":4000,"reset":1000},"graphql":{"remaining":4000,"reset":1795000000}}}"#;
+        let client = Client::new(Scripted::new(vec![
+            said(
+                true,
+                r#"{"data":null,"errors":[{"type":"RATE_LIMITED","message":"You have exceeded a secondary rate limit"}]}"#,
+                "",
+            ),
+            said(true, reset, ""),
+        ]));
+        assert_eq!(
+            client.viewer(&|| false),
+            Err(Problem::RateLimited { until: None })
         );
     }
 

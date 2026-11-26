@@ -190,9 +190,7 @@ fn panel_width(session: &Session, params: PanelWidth) -> Result<Done, Failure> {
         )));
     }
     if let Some(state) = session.paths.state.as_deref() {
-        let mut kept = prefs::load(state);
-        kept.panel = Some(params.width);
-        let _ = prefs::save(state, &kept);
+        let _ = prefs::update(state, |kept| kept.panel = Some(params.width));
     }
     Ok(Done {})
 }
@@ -212,9 +210,7 @@ fn remember_list(session: &Session, params: RememberList) -> Result<Done, Failur
         )));
     }
     if let Some(state) = session.paths.state.as_deref() {
-        let mut kept = prefs::load(state);
-        kept.list = Some(params.list);
-        let _ = prefs::save(state, &kept);
+        let _ = prefs::update(state, |kept| kept.list = Some(params.list));
     }
     Ok(Done {})
 }

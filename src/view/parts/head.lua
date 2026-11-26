@@ -30,8 +30,21 @@ function head.leave()
 	return u:focus(nil)
 end
 
+-- The most characters of a filter or a search the program takes (a longer one is refused); the field
+-- holds no more than that.
+local WORDS_MOST = 200
+
+local function clamped(text)
+	local length = utf8.len(text)
+	if length ~= nil and length > WORDS_MOST then
+		return string.sub(text, 1, utf8.offset(text, WORDS_MOST + 1) - 1)
+	end
+	return text
+end
+
 -- Puts `text` in the field and tells the program.
 function head.set(text)
+	text = clamped(text)
 	F.value = text
 	S.filter = text
 	act.view({})

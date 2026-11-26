@@ -5,7 +5,7 @@
 //!
 //! GitHub is spoken to with `gh` and nothing else (`github/`), as the person `gh` is signed in as:
 //! the program holds no key. It reads, and writes only what the person does by a key of the page: a
-//! notification marked read, a comment, a review (set 001, Karar 2 and 5).
+//! notification marked read, a comment, a review.
 //!
 //! The program asks GitHub and keeps what it was told; the page (`src/view/`, in pencere's kit) is
 //! the client, drawn by the terminal, and asks the program for what it needs with the calls and the

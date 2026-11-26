@@ -192,6 +192,9 @@ pub struct State {
     pub working: std::collections::HashMap<String, Working>,
     /// The checks of the person's pull requests that ended while they were seen to run.
     pub ended: Ended,
+    /// A notification was marked read while the notifications were being asked for: what comes may have
+    /// been made before it, so they are asked for once more.
+    pub inbox_stale: bool,
 }
 
 /// A pull request of the person's whose checks were running and have ended.
@@ -566,6 +569,8 @@ impl Session {
         match link {
             Some(Link::Ready) => refresh_lists(shared),
             Some(Link::Unknown) => {}
+            // (The first look at `gh` is still going on: a second one would only ask the same twice.)
+            None if shared.started.load(std::sync::atomic::Ordering::SeqCst) => {}
             _ => {
                 let shared = Arc::clone(shared);
                 let _ = std::thread::Builder::new()
@@ -639,6 +644,7 @@ impl Session {
                     // (The notification is read here at once: the list does not wait for GitHub to say
                     // it again, and the dot goes out with the last unread one.)
                     let mut state = self.state();
+                    state.inbox_stale |= state.inbox.loading;
                     if let Some(notes) = state.inbox.data.as_mut() {
                         for note in notes.iter_mut().filter(|note| note.id == thread) {
                             note.unread = false;
@@ -685,7 +691,7 @@ impl Session {
                 let words = problem.words();
                 {
                     let mut state = self.state();
-                    if keep_link(&mut state, problem) {
+                    if keep_link(&mut state, problem, (self.shared.clock)()) {
                         state.generation += 1;
                     }
                 }
@@ -743,13 +749,29 @@ impl Session {
     }
 }
 
+/// How long the lists are let be where GitHub asked to wait and did not say until when (a refused write
+/// does not): the half of a minute is what its secondary limit asks for at least.
+const WAIT_SECONDS: u64 = 60;
+
+/// The least the lists are let be: an hour GitHub gave that has passed already is no reason to ask again
+/// at once, over and over.
+const WAIT_LEAST_SECONDS: u64 = 10;
+
+/// Until when the lists are let be: where GitHub said, then (and not for less than `WAIT_LEAST_SECONDS`);
+/// else a minute from `now`. A wait with no end would stop everything until `⌘R`.
+fn wait_until(until: Option<u64>, now: u64) -> Option<u64> {
+    Some(until.map_or(now + WAIT_SECONDS, |until| {
+        until.max(now + WAIT_LEAST_SECONDS)
+    }))
+}
+
 /// What GitHub said of the link (not there, not signed in, asked to wait) is kept; whether it was
 /// something to keep.
-fn keep_link(state: &mut State, problem: Problem) -> bool {
+fn keep_link(state: &mut State, problem: Problem, now: u64) -> bool {
     match problem {
         Problem::Missing => state.link = Some(Link::Missing),
         Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
-        Problem::RateLimited { until } => state.paused = Some(until),
+        Problem::RateLimited { until } => state.paused = Some(wait_until(until, now)),
         Problem::Failed(_) => return false,
     }
     true
@@ -828,7 +850,7 @@ fn settle_search(shared: &Shared, kind: Kind, query: &str, answer: Result<Found,
                 }
                 Err(problem) => {
                     let words = problem.words();
-                    let kept = keep_link(&mut state, problem);
+                    let kept = keep_link(&mut state, problem, epoch);
                     let ready = state.paused.is_none() && state.link == Some(Link::Ready);
                     if let Some(search) = state.search.as_mut() {
                         search.loading = false;
@@ -898,7 +920,7 @@ fn connect(shared: &Arc<Shared>) {
         Err(Problem::RateLimited { until }) => {
             let mut state = lock(&shared.state);
             state.link = Some(Link::Ready);
-            state.paused = Some(until);
+            state.paused = Some(wait_until(until, (shared.clock)()));
             state.generation += 1;
             drop(state);
             shared.changed.notify_all();
@@ -947,17 +969,35 @@ fn watch(shared: &Weak<Shared>) {
         };
         checks += step;
         inbox += step;
+        // (A wait that is over is let go of at once, not at the next of the five minutes.)
+        let over = {
+            let mut state = lock(&shared.state);
+            let over = state.link == Some(Link::Ready)
+                && matches!(state.paused, Some(Some(until)) if until <= (shared.clock)());
+            if over {
+                state.paused = None;
+                state.generation += 1;
+            }
+            over
+        };
+        if over {
+            shared.changed.notify_all();
+            refresh_lists(&shared);
+        }
         if checks >= shared.checks_every {
             checks = Duration::ZERO;
+            // (Not while the whole list is asked for: an answer that was asked for before this one would
+            // put back what this one has taken out, and the end of the checks would be told twice.)
             let (ready, running) = {
                 let state = lock(&shared.state);
                 (
                     state.link == Some(Link::Ready),
-                    state.mine.data.as_ref().is_some_and(|mine| {
-                        mine.open
-                            .iter()
-                            .any(|pull| pull.checks.state == Checks::Running)
-                    }),
+                    !state.mine.loading
+                        && state.mine.data.as_ref().is_some_and(|mine| {
+                            mine.open
+                                .iter()
+                                .any(|pull| pull.checks.state == Checks::Running)
+                        }),
                 )
             };
             if ready && running && !waiting(&shared) {
@@ -987,7 +1027,7 @@ fn poll_checks(shared: &Arc<Shared>) {
         Ok(open) => merge_open(shared, open),
         Err(Problem::RateLimited { until }) => {
             let mut state = lock(&shared.state);
-            state.paused = Some(until);
+            state.paused = Some(wait_until(until, (shared.clock)()));
             state.generation += 1;
             drop(state);
             shared.changed.notify_all();
@@ -1206,8 +1246,9 @@ fn load(shared: &Shared, list: List) -> Result<Loaded, Problem> {
     }
 }
 
-fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
+fn settle(shared: &Arc<Shared>, list: List, answer: Result<Loaded, Problem>) {
     let epoch = (shared.clock)();
+    let mut again = false;
     {
         let mut state = lock(&shared.state);
         macro_rules! put {
@@ -1232,13 +1273,16 @@ fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
             }
             Ok(Loaded::Reviews(value)) => put!(reviews, value),
             Ok(Loaded::Issues(value)) => put!(issues, value),
-            Ok(Loaded::Inbox(value)) => put!(inbox, value),
+            Ok(Loaded::Inbox(value)) => {
+                again = std::mem::take(&mut state.inbox_stale);
+                put!(inbox, value);
+            }
             Err(problem) => {
                 let words = problem.words();
                 match problem {
                     Problem::Missing => state.link = Some(Link::Missing),
                     Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
-                    Problem::RateLimited { until } => state.paused = Some(until),
+                    Problem::RateLimited { until } => state.paused = Some(wait_until(until, epoch)),
                     Problem::Failed(_) => {}
                 }
                 let slot_error = state.paused.is_none() && state.link == Some(Link::Ready);
@@ -1252,6 +1296,7 @@ fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
                         state.reviews.error = slot_error.then_some(words);
                     }
                     List::Inbox => {
+                        state.inbox_stale = false;
                         state.inbox.loading = false;
                         state.inbox.error = slot_error.then_some(words);
                     }
@@ -1265,6 +1310,9 @@ fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
         state.generation += 1;
     }
     shared.changed.notify_all();
+    if again {
+        fetch(shared, List::Inbox);
+    }
 }
 
 #[cfg(test)]
@@ -1382,5 +1430,96 @@ mod tests {
         assert_eq!(state.ended.seq, 7);
         let kept: Vec<u64> = state.ended.items.iter().map(|item| item.number).collect();
         assert_eq!(kept, [3, 4, 5, 6, 7]);
+    }
+
+    /// `gh` that says nothing of any notification and counts how often it was asked for them.
+    #[derive(Default)]
+    struct Counting {
+        notifications: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Gh for Counting {
+        fn run(
+            &self,
+            call: &crate::github::exec::Call<'_>,
+            _stopped: &dyn Fn() -> bool,
+        ) -> std::io::Result<crate::work::runner::Ran> {
+            if call
+                .args
+                .iter()
+                .any(|arg| arg.starts_with("notifications?"))
+            {
+                self.notifications
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(crate::work::runner::Ran {
+                ok: true,
+                out: "[]".to_owned(),
+                err: String::new(),
+            })
+        }
+    }
+
+    struct NoRunner;
+
+    impl crate::work::runner::Runner for NoRunner {
+        fn run_with(
+            &self,
+            _program: &str,
+            _args: &[String],
+            _cwd: Option<&std::path::Path>,
+            _env: &[(&str, &str)],
+        ) -> std::io::Result<crate::work::runner::Ran> {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+
+    #[test]
+    fn notifications_asked_for_while_one_is_marked_read_are_asked_for_once_more() {
+        let gh = Arc::new(Counting::default());
+        let session = Session::new(
+            Arc::clone(&gh) as Arc<dyn Gh>,
+            Paths { state: None },
+            Setup {
+                path: Vec::new(),
+                in_bateri: false,
+                folder: None,
+            },
+            Arc::new(NoRunner),
+            Duration::from_secs(3600),
+        );
+        // A marking with nothing being asked for leaves nothing to ask again.
+        session.write(&Write::MarkRead { thread: "1001" }).unwrap();
+        assert!(!session.state().inbox_stale);
+        // One while they are asked for does: what comes was asked for before it.
+        session.state().inbox.loading = true;
+        session.write(&Write::MarkRead { thread: "1002" }).unwrap();
+        assert!(session.state().inbox_stale);
+        settle(&session.shared, List::Inbox, Ok(Loaded::Inbox(Vec::new())));
+        let until = Instant::now() + Duration::from_secs(10);
+        while gh.notifications.load(std::sync::atomic::Ordering::SeqCst) == 0
+            && Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            gh.notifications.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert!(!session.state().inbox_stale);
+    }
+
+    #[test]
+    fn a_wait_that_has_no_end_of_its_own_ends_in_a_minute() {
+        assert_eq!(wait_until(Some(500), 100), Some(500));
+        assert_eq!(wait_until(None, 100), Some(160));
+        assert_eq!(wait_until(Some(50), 100), Some(110));
+        let mut state = State::default();
+        assert!(keep_link(
+            &mut state,
+            Problem::RateLimited { until: None },
+            1000
+        ));
+        assert_eq!(state.paused, Some(Some(1060)));
     }
 }

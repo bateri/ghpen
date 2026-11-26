@@ -1,4 +1,4 @@
-//! The four lists in their groups (set 001, Karar 8), and the filter the person types over them.
+//! The four lists in their groups, and the filter the person types over them.
 
 use super::issue::Issue;
 use super::note::Note;

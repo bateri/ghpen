@@ -1,5 +1,5 @@
 //! A pull request as the lists read it, and the two things the lists say of it: the group it is in
-//! and the word that says why (set 001, Karar 8).
+//! and the word that says why.
 
 /// How far the pull request is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

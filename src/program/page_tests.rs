@@ -714,6 +714,20 @@ fn a_filter_that_lets_nothing_through_says_so() {
 
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
+fn a_filter_longer_than_the_program_takes_is_cut_and_still_filters() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("/").expect("slash");
+    page.type_text(&"z".repeat(250))
+        .expect("the filter is typed");
+    // (A filter the program refused would leave the list as it was.)
+    page.wait_for(WITHIN, |page| {
+        page.says("Nothing in My pull requests matches")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
 fn the_digits_go_to_the_lists_and_g_opens_the_card_of_them() {
     let (_gh, _session, mut page) = open_lists(WIDE);
     page.press("2").expect("2");

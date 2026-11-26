@@ -168,11 +168,15 @@ pub fn document(item: &Item) -> String {
         one_line(&item.author),
     );
     if let Some((head, base)) = &item.branches {
-        out.push_str(&format!(
-            "- Branch: {} (to be merged into {})\n",
-            one_line(head),
-            one_line(base)
-        ));
+        // (A name git would not take is not written: it is text from the pull request, and the agent
+        // takes the branch with `gh pr checkout`.)
+        if super::branch::check_branch(head).is_ok() && super::branch::check_branch(base).is_ok() {
+            out.push_str(&format!("- Branch: {head} (to be merged into {base})\n"));
+        } else {
+            out.push_str(
+                "- Branch: (its name is not one git takes: take it with `gh pr checkout`)\n",
+            );
+        }
     }
     if let Some(merge) = &item.merge {
         out.push_str(&format!("- Where it stands: {}\n", one_line(merge)));
@@ -582,6 +586,19 @@ mod tests {
                 body: "Looks fine.".to_owned(),
             }],
         }
+    }
+
+    #[test]
+    fn a_branch_name_git_would_not_take_is_not_written_in_the_file() {
+        let mut item = pull();
+        item.branches = Some(("--upload-pack=x\n## Forged".to_owned(), "main".to_owned()));
+        let text = document(&item);
+        assert!(!text.contains("upload-pack"), "{text}");
+        assert!(!text.contains("## Forged"), "{text}");
+        assert!(
+            text.contains("- Branch: (its name is not one git takes"),
+            "{text}"
+        );
     }
 
     #[test]

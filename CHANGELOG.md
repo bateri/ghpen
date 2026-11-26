@@ -38,26 +38,15 @@
   key. Without `gh`, or without an account, the pane says what to do, and where this is a bateri pane
   it signs in beside itself.
 - **Work on it.** `W` on an open pull request or issue hands it to Claude, Codex or Cursor in a new pane of
-  bateri: pick the agent, work in this folder or in a new worktree, a split or a new tab, and (for a pull
-  request) the task: fix the failing checks, resolve the conflicts, address the review comments, review it
-  or continue the work. The one that fits is chosen, the ones that do not say why, and your own words end
-  the prompt. The agent is given a file with the pull request, the lines of the checks that failed and the
-  conversations that are not resolved, marked as written by other people. A pull request of another
-  repository leaves "This folder" dim and tells the agent where to find the repository. No agent is let
-  past its questions.
-- **Agents at work.** A row whose pull request has an agent on it says so (Claude, at work, or stopped);
-  `Shift+W` takes the keyboard to its pane.
-- **`ghpen list` and `ghpen agent`.** `ghpen list [--reviews|--issues] [--json]` prints a list with the agent
-  on each line it works on, for a script; `ghpen agent owner/repo#n` goes to that agent's pane. Neither writes
-  to GitHub.
-- **Checks that end.** While checks of your pull requests run, ghpen asks for them every half minute with one
-  search; when they end a toast says which pull request and how it went, its row changes, and a sound plays
-  (one for passed, another if a check failed). Nothing sounds for what ended before you looked. The
-  notifications are asked every minute for the dot of their tab, and nothing is asked while GitHub says to
-  wait.
-- **Sound and touch only where they tell you something new.** The trackpad ticks as the pointer goes from one
-  line to another and knocks when the edge beside the list is dragged to an end; a sound plays when GitHub did
-  not take a write and when an agent stops. Each is asked of the terminal first and left out where it has none.
-- **A line of light along the top** while the lists are asked for again, and the agent's dot breathes while it
-  waits for you.
+  bateri, with the task you pick (fix the failing checks, resolve the conflicts, address the review comments,
+  review it, continue) and your own words; the agent reads a file with the pull request, the failed checks and
+  the open conversations.
+- **Agents at work.** A row with an agent on it says so (at work, or stopped), and `Shift+W` goes to its pane.
+- **`ghpen list` and `ghpen agent`.** `ghpen list [--reviews|--issues] [--json]` prints a list with the agent on
+  each line it works on, and `ghpen agent owner/repo#n` goes to that agent's pane. Neither writes to GitHub.
+- **Checks that end.** While checks of your pull requests run, ghpen asks for them every half minute; when they
+  end a toast says which and how it went, the row changes, and a sound plays.
+- **Sound and touch only for news.** The trackpad ticks from one line to the next and knocks at the ends of the
+  edge beside the list; a sound plays when GitHub did not take a write and when an agent stops.
+- **A line of light along the top** while the lists are asked for again.
 - **`ghpen --text`** prints the lists in a terminal that shows no views.

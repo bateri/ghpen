@@ -7,10 +7,6 @@
 //! The same list says the program and the name of each terminal, which is how the agents a pen that
 //! has since ended started are found again: the label is the issue's identifier.
 
-// Looking at the panes and the tab are for Work on (phase 5 of the first set); only the pane and the wait are used
-// before it.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -148,21 +144,6 @@ pub fn terminals(runner: &dyn Runner) -> Option<Vec<Terminal>> {
         .ok()
         .filter(|ran| ran.ok)?;
     parse_terminals(&ran.out)
-}
-
-/// When each terminal last wrote, by the id of the pane. A terminal that has no `output_at` or one
-/// that is not a number is not here, and a list that cannot be read is nothing: both say nothing of
-/// any pane, and a pane of which nothing is said is taken to be at work.
-#[must_use]
-pub fn output_times(runner: &dyn Runner) -> Option<HashMap<String, f64>> {
-    terminals(runner).map(|terminals| times(&terminals))
-}
-
-fn times(terminals: &[Terminal]) -> HashMap<String, f64> {
-    terminals
-        .iter()
-        .filter_map(|terminal| Some((terminal.id.clone(), terminal.output_at?)))
-        .collect()
 }
 
 /// The terminals of the list: each that has an id. A label that is only blanks is none. The tabs
@@ -307,6 +288,14 @@ mod tests {
         ] {
             assert!(parse_output_times(broken).is_none(), "{broken}");
         }
+    }
+
+    /// When each terminal last wrote, by id; one that says nothing of it is not there.
+    fn times(terminals: &[Terminal]) -> HashMap<String, f64> {
+        terminals
+            .iter()
+            .filter_map(|terminal| Some((terminal.id.clone(), terminal.output_at?)))
+            .collect()
     }
 
     fn parse_output_times(text: &str) -> Option<HashMap<String, f64>> {

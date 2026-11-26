@@ -169,6 +169,10 @@ api)
 					echo 'gh: Patch "https://api.github.com/notifications/threads/1": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
 					exit 1
 				fi
+				# (What was marked read stays read: the next answer about the notifications says so.)
+				if [ -n "${STANDIN_STATE-}" ] && mkdir -p "$STANDIN_STATE" 2>/dev/null; then
+					echo "${4#notifications/threads/}" >>"$STANDIN_STATE/read"
+				fi
 				exit 0
 				;;
 			esac
@@ -192,7 +196,15 @@ api)
 		exit 0
 		;;
 	notifications | notifications\?*)
-		cat "$here/notifications.json"
+		if [ -n "${STANDIN_STATE-}" ] && [ -s "$STANDIN_STATE/read" ]; then
+			awk -v list="$(tr '\n' ' ' <"$STANDIN_STATE/read")" '
+				BEGIN { n = split(list, a, " "); for (i = 1; i <= n; i++) marked[a[i]] = 1 }
+				/^  "id": "/ { id = $2; gsub(/[",]/, "", id) }
+				/"unread": true/ && (id in marked) { sub(/true/, "false") }
+				{ print }' "$here/notifications.json"
+		else
+			cat "$here/notifications.json"
+		fi
 		exit 0
 		;;
 	esac

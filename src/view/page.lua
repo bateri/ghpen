@@ -67,6 +67,11 @@ end
 commands.when.detailed = function()
 	return commands.when.list() and panel.detail() ~= nil and not head.typing()
 end
+-- A pull request GitHub has told of (an issue has no branch to take).
+commands.when.pulled = function()
+	local info = panel.info()
+	return commands.when.detailed() and info ~= nil and info.kind == "pull"
+end
 -- A pull request that was not opened by the person, whose review is not being written.
 commands.when.reviewable = function()
 	local info, detail = panel.info(), panel.detail()
