@@ -35,6 +35,7 @@ local function modal()
 		or lists.is_open()
 		or work.menu_open()
 		or new.menu_open()
+		or finish.menu_open()
 		or finish.dialog_open()
 end
 

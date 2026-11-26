@@ -15,8 +15,9 @@ local b, u, SIZE, act = kit.b, kit.u, kit.SIZE, kit.act
 local finish = {}
 
 -- `busy` the writes on their way, by what they are and of what; `serial` numbers the menu and the dialog,
--- so that an answer of one that is gone does nothing; `merge` the dialog of Merge pull request, while it is open.
-local F = { busy = {}, serial = 0, merge = nil, ask = nil }
+-- so that an answer of one that is gone does nothing; `merge` the dialog of Merge pull request, while it is open;
+-- `menu` the card of the reasons to close an issue, while it is open.
+local F = { busy = {}, serial = 0, merge = nil, ask = nil, menu = nil }
 finish.state = F
 
 local CLOSE_MENU = "close-menu"
@@ -191,16 +192,15 @@ function finish.close(info, detail)
 		return true
 	end
 	if info.kind == "issue" and detail.state ~= "closed" then
-		F.serial += 1
-		local items = {
-			{ key = F.serial .. "|completed", title = "Close as completed" },
-			{ key = F.serial .. "|not-planned", title = "Close as not planned" },
-		}
-		local where = { at = { x = kit.S.width / 2 - 100, y = kit.S.height / 2 } }
-		if b.layout.bounds("close-slot") ~= nil then
-			where = { near = "close-slot" }
+		-- The kit's card of choices by the button (as the labels' and the tasks' are), not the host's menu; pressed
+		-- again, it closes.
+		if F.menu ~= nil then
+			F.menu = nil
+			return true
 		end
-		return u:menu(CLOSE_MENU, items, where) or true
+		F.serial += 1
+		F.menu = { serial = F.serial, state = { query = "", cursor = "completed" } }
+		return true
 	end
 	local params = item(info, detail)
 	if info.kind == "issue" then
@@ -272,6 +272,10 @@ function finish.dialog_open()
 	return F.merge ~= nil or F.ask ~= nil
 end
 
+function finish.menu_open()
+	return F.menu ~= nil
+end
+
 local ASK_DIALOG = "ask-dialog"
 
 -- Asks before something that cannot be taken back: `yes` are the words of the action that does it (the
@@ -285,6 +289,24 @@ end
 -- The dialog, over the page, while it is open: what it merges and into what, and the ways the repository
 -- merges in GitHub's words, the one it prefers first and primary; Cancel (and Esc) gives it up.
 function finish.overlay(root, info, detail)
+	if F.menu ~= nil then
+		if b.layout.bounds("close-slot") == nil then
+			F.menu = nil
+		else
+			root:child(u:picker(CLOSE_MENU .. F.menu.serial, {
+				anchor = "close-slot",
+				items = {
+					{ key = "completed", title = "Close as completed" },
+					{ key = "not-planned", title = "Close as not planned" },
+				},
+				state = F.menu.state,
+				label = "Close",
+				search = false,
+				rows = 2,
+				align = "end",
+			}))
+		end
+	end
 	if F.ask ~= nil then
 		root:child(u:dialog(ASK_DIALOG .. F.ask.serial, {
 			title = F.ask.title,
@@ -404,12 +426,18 @@ end
 -- What a pick of the menu of reasons, or an answer of the dialog of the ways to merge, chose. The reply, or nil
 -- where it was not of these.
 function finish.action(action, info, detail)
-	if action.from == CLOSE_MENU and action.kind == "menu" then
-		local serial, reason = string.match(action.entry, "^(%d+)|([%a%-]+)$")
-		if serial == nil or tonumber(serial) ~= F.serial or info == nil or detail == nil then
-			return true
+	if F.menu ~= nil and action.from == CLOSE_MENU .. F.menu.serial then
+		if action.kind == "pick" and action.item ~= nil then
+			F.menu = nil
+			if info == nil or detail == nil then
+				return true
+			end
+			return finish.close_issue(info, detail, action.item.key)
+		elseif action.kind == "dismiss" then
+			F.menu = nil
+			return u:focus("close-slot")
 		end
-		return finish.close_issue(info, detail, reason)
+		return true
 	end
 	if F.ask ~= nil and action.from == ASK_DIALOG .. F.ask.serial and action.kind == "answer" then
 		local ask = F.ask

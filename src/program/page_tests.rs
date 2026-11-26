@@ -1660,6 +1660,20 @@ fn menu_titles(page: &Page) -> Vec<String> {
         .collect()
 }
 
+/// The card of the reasons to close an issue is open (the kit's, by the button): `reason` is chosen in it by the
+/// keyboard, the first (completed) where it opens and the other a row down.
+fn close_as(page: &mut Page, reason: &str) {
+    page.wait_for(WITHIN, |page| {
+        page.says("Close as completed") && page.says("Close as not planned")
+    })
+    .unwrap_or_else(|why| panic!("the card of reasons: {why:?}: {}", said(page)));
+    assert!(page.menu().is_none(), "not the host's menu: {}", said(page));
+    if reason == "Close as not planned" {
+        page.press("down").expect("down");
+    }
+    page.press("enter").expect("enter");
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn what_an_issue_is_tied_to_opens_in_the_panel_by_a_press_and_by_the_menu_of_its_key() {
@@ -3859,13 +3873,7 @@ fn x_closes_an_issue_as_not_planned_the_cursor_and_the_panel_go_on_and_a_list_th
     assert!(page.says("Close issue"), "{}", said(&page));
     assert!(said(&page).contains(ROW_224), "{}", said(&page));
     page.press("x").expect("x");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
-    assert_eq!(
-        menu_titles(&page),
-        vec!["Close as completed", "Close as not planned"]
-    );
-    page.pick_titled("Close as not planned").expect("the pick");
+    close_as(&mut page, "Close as not planned");
     page.wait_for(WITHIN, |_| gh.times("CloseIssue") == 1)
         .unwrap_or_else(|why| panic!("one closing: {why:?}: {}", said(&page)));
     let sent = sent_variables(&gh, "CloseIssue", 0);
@@ -3899,9 +3907,7 @@ fn x_closes_an_issue_as_not_planned_the_cursor_and_the_panel_go_on_and_a_list_th
 fn a_closed_issue_in_the_closed_group_is_opened_again_by_x_and_goes_back_among_the_open() {
     let (gh, _session, mut page) = open_issue_224();
     page.press("x").expect("x");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .expect("the menu");
-    page.pick_titled("Close as completed").expect("the pick");
+    close_as(&mut page, "Close as completed");
     page.wait_for(WITHIN, |page| said(page).contains("Closed|1"))
         .unwrap_or_else(|why| panic!("the row is in Closed: {why:?}: {}", said(&page)));
     assert_eq!(sent_variables(&gh, "CloseIssue", 0)["reason"], "COMPLETED");
@@ -3938,9 +3944,7 @@ fn an_issue_github_does_not_close_says_why_stays_open_and_says_nothing_of_a_comm
     let (gh, _session, mut page) = open_issue_224();
     gh.set_writes(Writes::Refused);
     page.press("x").expect("x");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .expect("the menu");
-    page.pick_titled("Close as completed").expect("the pick");
+    close_as(&mut page, "Close as completed");
     page.wait_for(WITHIN, |page| {
         page.says("Can not approve your own pull request")
     })
@@ -3968,9 +3972,7 @@ fn close_with_comment_sends_the_comment_first_and_closes_only_where_it_went() {
     // The answer of the comment is lost: nothing says whether it went, and nothing is closed.
     gh.set_writes(Writes::Lost);
     page.click("close-slot").expect("the place");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .expect("the menu");
-    page.pick_titled("Close as completed").expect("the pick");
+    close_as(&mut page, "Close as completed");
     page.wait_for(WITHIN, |page| page.says("It may have been sent"))
         .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
     page.advance(1.0).expect("a moment");
@@ -3983,9 +3985,7 @@ fn close_with_comment_sends_the_comment_first_and_closes_only_where_it_went() {
     // Now GitHub takes the comment and does not take the closing: the field is empty and says so.
     gh.set_writes(Writes::ClosingRefused);
     page.click("close-slot").expect("the place");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .expect("the menu");
-    page.pick_titled("Close as not planned").expect("the pick");
+    close_as(&mut page, "Close as not planned");
     page.wait_for(WITHIN, |page| {
         page.says("The comment was sent; the issue is still open")
     })
@@ -4009,9 +4009,7 @@ fn close_with_comment_sends_the_comment_first_and_closes_only_where_it_went() {
     page.wait_for(WITHIN, |page| page.says("Close with comment"))
         .expect("the place says so");
     page.click("close-slot").expect("the place");
-    page.wait_for(WITHIN, |page| page.menu().is_some())
-        .expect("the menu");
-    page.pick_titled("Close as completed").expect("the pick");
+    close_as(&mut page, "Close as completed");
     page.wait_for(WITHIN, |_| gh.times("CloseIssue") == 2)
         .unwrap_or_else(|why| panic!("the second closing: {why:?}: {}", said(&page)));
     assert_eq!(gh.times("AddComment"), 3);

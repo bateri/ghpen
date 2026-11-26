@@ -225,6 +225,15 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     opened(&mut page, "Count 304s in the usage numbers")?;
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "issue-panel.png");
+    // The card of the reasons to close it, by its button.
+    page.press("x")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Close as not planned")
+    })?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "issue-close.png");
+    page.press("escape")?;
+    page.advance(0.3)?;
     page.press("escape")?;
     page.press("g")?;
     page.wait_for(crate::page_tests::WITHIN, |page| {
