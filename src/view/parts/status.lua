@@ -1,0 +1,141 @@
+-- The line under the page: the line of keys (the library's `u:status`): what the keyboard does here,
+-- each key said once. Refresh has no button anywhere, so its key is always here. The two at the end
+-- of the line open the palette and the card of keys, which hold the rest.
+
+local kit = require("../lib/kit")
+local commands = require("./commands")
+local head = require("./head")
+local list = require("./list")
+
+local b, u, S, act = kit.b, kit.u, kit.S, kit.act
+
+local status = {}
+
+-- How wide each hint is laid out, points, by the element that is its words: the library guesses the
+-- width of an element, drops what does not fit by its guesses, and a guess that is short lets the line
+-- run off a narrow pane.
+local WIDTHS = setmetatable({}, { __mode = "k" })
+
+-- The keys whose caps hold a word, by how many letters it has (the others are one sign: an arrow, the
+-- command key or a letter).
+local NAMED = { enter = 5, space = 5, escape = 3, home = 4, ["end"] = 3, tab = 3 }
+
+-- How wide the caps of `specs` and the words `words` are laid out, as measured on the line drawn: a
+-- cap of one sign is 16 points and a cap of a word 10 and 6 for each letter, 5 between the parts and
+-- 8 on each side; a letter of the words is the library's own 6.6 (it adds 24 for the whole line). In
+-- the cells of a terminal nothing was measured, and the library's own guess stands (nil).
+local function measure(specs, words)
+	if b.draws == nil or b.draws().cells == true then
+		return nil
+	end
+	local width = 16
+	for _, spec in specs do
+		for part in string.gmatch(spec, "[^+]+") do
+			local count = NAMED[part] or 1
+			width += (count == 1 and 16 or 10 + 6 * count) + 5
+		end
+	end
+	return width + utf8.len(words) * 6.6
+end
+
+-- The caps of the keys `specs`, as the library draws them, and the words `words` of what they do.
+local function keyed(specs, words)
+	local row = b.div():row():items_center():gap(5):no_shrink()
+	for _, spec in specs do
+		row:child(u:kbd(spec))
+	end
+	row:child(b.text(words))
+	WIDTHS[row] = measure(specs, words)
+	return row
+end
+
+-- The keys of a hint, as the library draws them, and its words. `ids` are commands.
+local function hint(ids, words)
+	local specs = {}
+	for _, id in ids do
+		local first = commands.first(id)
+		if first ~= nil then
+			specs[#specs + 1] = first
+		end
+	end
+	return keyed(specs, words)
+end
+
+-- The line of keys, of the items `parts` (`start`, `finish`), each as wide as it is laid out.
+local function line(parts)
+	for _, group in { parts.start or {}, parts.finish or {} } do
+		for _, item in group do
+			if item.width == nil and type(item.words) ~= "string" then
+				item.width = WIDTHS[item.words]
+			end
+		end
+	end
+	return u:status("status", parts)
+end
+
+-- The two keys at the end of the line: the palette and the card of keys.
+function status.finish()
+	local finish = {}
+	if S.width >= 620 then
+		finish[#finish + 1] = {
+			key = "palette",
+			words = hint({ "palette" }, "commands"),
+			press = true,
+			tip = "Find a command",
+			priority = 2,
+		}
+	end
+	finish[#finish + 1] = {
+		key = "help",
+		words = hint({ "help" }, "keys"),
+		press = true,
+		tip = "Show the keys",
+		priority = 9,
+	}
+	return finish
+end
+
+function status.view()
+	local start = {}
+	local typing = head.typing()
+	if head.typing() and head.words() ~= "" then
+		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+		start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
+		start[#start + 1] = { key = "clear", words = hint({ "back" }, "clear"), priority = 6 }
+		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+		return line({ start = start, finish = status.finish() })
+	end
+	if list.count() > 0 then
+		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+		start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
+	end
+	if not typing and commands.enabled(commands.get("lists")) then
+		start[#start + 1] = { key = "lists", words = hint({ "lists" }, "lists"), priority = 5 }
+	end
+	if head.field.value ~= "" then
+		start[#start + 1] = { key = "clear", words = hint({ "back" }, "clear the filter"), priority = 5 }
+	end
+	start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+	return line({ start = start, finish = status.finish() })
+end
+
+-- The line where there is no list: Tab goes on, Check again is `⌘R`.
+function status.empty()
+	return line({ start = { { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 } } })
+end
+
+function status.connect()
+	return line({ start = { { key = "next", words = keyed({ "tab" }, "next"), priority = 5 } } })
+end
+
+function status.action(action)
+	if action.from ~= "status" or action.kind ~= "press" then
+		return false
+	end
+	if action.key == "palette" or action.key == "help" then
+		act.run(action.key)
+	end
+	return true
+end
+
+return status

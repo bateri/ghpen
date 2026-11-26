@@ -1,0 +1,578 @@
+//! What the program holds while it runs: what GitHub last said of each list, whether `gh` is there and
+//! signed in, and the threads that ask. The page reads it through `api/`; nothing here knows the page.
+//!
+//! One thing asks GitHub for a list at a time (a list being asked is `loading`), the answer is kept
+//! with the moment it came, and every change of what is held is a new `generation`, which what listens
+//! (the topic of the page) waits on.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+
+use crate::github::exec::Gh;
+use crate::github::read::{self, Mine, Reviewing};
+use crate::github::{Client, Problem, queries};
+use crate::model::issue::Issue;
+use crate::model::note::Note;
+use crate::model::time;
+use crate::state::Paths;
+use crate::work::Setup;
+use crate::work::bateri::{self, Place};
+use crate::work::runner::Runner;
+
+/// How often the lists the person looks at are asked again, and what `⌘R` does at once.
+pub const REFRESH_EVERY: Duration = Duration::from_secs(300);
+
+/// The days a merged or closed pull request stays in My pull requests.
+const LATELY_DAYS: i64 = 14;
+
+/// The four lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum List {
+    Mine,
+    Reviews,
+    Inbox,
+    Issues,
+}
+
+impl List {
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "mine" => Some(Self::Mine),
+            "reviews" => Some(Self::Reviews),
+            "inbox" => Some(Self::Inbox),
+            "issues" => Some(Self::Issues),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Mine => "mine",
+            Self::Reviews => "reviews",
+            Self::Inbox => "inbox",
+            Self::Issues => "issues",
+        }
+    }
+}
+
+/// Whether `gh` is there and signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// Not yet looked at.
+    Unknown,
+    Missing,
+    SignedOut(String),
+    Ready,
+}
+
+/// What is held of one list.
+#[derive(Debug, Clone)]
+pub struct Slot<T> {
+    pub data: Option<T>,
+    /// Why the last asking failed, where it did.
+    pub error: Option<String>,
+    pub loading: bool,
+    /// When the data came.
+    pub at: Option<Instant>,
+    /// When the data came, seconds since the epoch.
+    pub at_epoch: Option<u64>,
+}
+
+impl<T> Default for Slot<T> {
+    fn default() -> Self {
+        Self {
+            data: None,
+            error: None,
+            loading: false,
+            at: None,
+            at_epoch: None,
+        }
+    }
+}
+
+/// Everything held.
+#[derive(Debug, Default)]
+pub struct State {
+    pub generation: u64,
+    pub link: Option<Link>,
+    pub login: Option<String>,
+    pub mine: Slot<Mine>,
+    pub reviews: Slot<Reviewing>,
+    pub issues: Slot<Vec<Issue>>,
+    pub inbox: Slot<Vec<Note>>,
+    /// GitHub asked to wait: until when (seconds since the epoch), where it said.
+    pub paused: Option<Option<u64>>,
+    /// The list the page last asked for.
+    pub shown: Option<List>,
+    /// A pane for `gh auth login` is open and waited for.
+    pub signing_in: bool,
+}
+
+impl std::fmt::Debug for Mine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Mine({} open)", self.open.len())
+    }
+}
+
+impl std::fmt::Debug for Reviewing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Reviewing({} direct)", self.direct.len())
+    }
+}
+
+type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+    client: Client,
+    setup: Setup,
+    runner: Arc<dyn Runner>,
+    clock: Clock,
+    refresh_every: Duration,
+    started: std::sync::atomic::AtomicBool,
+}
+
+pub struct Session {
+    shared: Arc<Shared>,
+    pub paths: Paths,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a list asked for brought.
+enum Loaded {
+    Mine(Mine),
+    Reviews(Reviewing),
+    Issues(Vec<Issue>),
+    Inbox(Vec<Note>),
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+impl Session {
+    #[must_use]
+    pub fn new(
+        gh: Arc<dyn Gh>,
+        paths: Paths,
+        setup: Setup,
+        runner: Arc<dyn Runner>,
+        refresh_every: Duration,
+    ) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State::default()),
+                changed: Condvar::new(),
+                client: Client::new(gh),
+                setup,
+                runner,
+                clock: Box::new(now_seconds),
+                refresh_every,
+                started: std::sync::atomic::AtomicBool::new(false),
+            }),
+            paths,
+        }
+    }
+
+    /// The same, with the clock at `clock` (seconds since the epoch): a test's.
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.shared.state)
+    }
+
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.shared.setup
+    }
+
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.state().generation
+    }
+
+    /// Waits until what is held has changed since `generation`, or `limit` has passed.
+    pub fn wait_change(&self, generation: u64, limit: Duration) {
+        let state = self.state();
+        if state.generation != generation {
+            return;
+        }
+        let _ = self
+            .shared
+            .changed
+            .wait_timeout(state, limit)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Wakes what waits (a subscription that ended).
+    pub fn wake(&self) {
+        self.shared.changed.notify_all();
+    }
+
+    /// `gh` is there (asked of it once, by `gh --version`).
+    #[must_use]
+    pub fn gh_here(&self) -> bool {
+        self.shared.client.here()
+    }
+
+    /// Whoever listens wants the lists: `gh` and the person are asked for, once, and the two lists the
+    /// tabs' dots are of with them; and the lists are asked again every `refresh_every`.
+    pub fn begin(&self) {
+        use std::sync::atomic::Ordering;
+        if self.shared.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shared = Arc::clone(&self.shared);
+        std::thread::Builder::new()
+            .name("ghpen-connect".to_owned())
+            .spawn(move || connect(&shared))
+            .map(drop)
+            .unwrap_or(());
+        let weak = Arc::downgrade(&self.shared);
+        std::thread::Builder::new()
+            .name("ghpen-tick".to_owned())
+            .spawn(move || tick(&weak))
+            .map(drop)
+            .unwrap_or(());
+    }
+
+    /// The page looks at `list`: it is asked for where nothing of it is held.
+    pub fn want(&self, list: List) {
+        let ask = {
+            let mut state = self.state();
+            let changed = state.shown != Some(list);
+            state.shown = Some(list);
+            let ready = state.link == Some(Link::Ready);
+            let (empty, tried) = slot_wants(&state, list);
+            if changed {
+                state.generation += 1;
+            }
+            // (While GitHub asks to wait nothing is asked: a list that is not held would be asked for again
+            // at every answer of the page.)
+            ready && empty && !tried && state.paused.is_none()
+        };
+        if ask {
+            fetch(&self.shared, list);
+        }
+    }
+
+    /// `⌘R`: everything the person looks at is asked again, and a failure is tried again.
+    pub fn refresh(&self) {
+        let shared = &self.shared;
+        let link = {
+            let mut state = lock(&shared.state);
+            for list in [List::Mine, List::Reviews, List::Inbox, List::Issues] {
+                clear_error(&mut state, list);
+            }
+            state.paused = None;
+            state.generation += 1;
+            state.link.clone()
+        };
+        shared.changed.notify_all();
+        match link {
+            Some(Link::Ready) => refresh_lists(shared),
+            Some(Link::Unknown) => {}
+            _ => {
+                let shared = Arc::clone(shared);
+                let _ = std::thread::Builder::new()
+                    .name("ghpen-connect".to_owned())
+                    .spawn(move || connect(&shared));
+            }
+        }
+    }
+
+    /// Opens a pane of bateri that runs `gh auth login`, and looks again when it ends.
+    ///
+    /// # Errors
+    ///
+    /// Why no pane was made.
+    pub fn sign_in(&self) -> Result<(), String> {
+        if let Some(why) = self.shared.setup.no_pane() {
+            return Err(why);
+        }
+        let folder = self
+            .shared
+            .setup
+            .folder
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let program: Vec<String> = ["gh", "auth", "login"].map(str::to_owned).into();
+        let pane = bateri::launch(
+            &*self.shared.runner,
+            Place::Split,
+            &folder,
+            "gh auth login",
+            &program,
+        )
+        .map_err(|no| no.why)?;
+        {
+            let mut state = self.state();
+            state.signing_in = true;
+            state.generation += 1;
+        }
+        self.shared.changed.notify_all();
+        let shared = Arc::clone(&self.shared);
+        std::thread::Builder::new()
+            .name("ghpen-sign-in".to_owned())
+            .spawn(move || {
+                bateri::wait(&*shared.runner, &pane);
+                {
+                    let mut state = lock(&shared.state);
+                    state.signing_in = false;
+                    state.generation += 1;
+                }
+                shared.changed.notify_all();
+                connect(&shared);
+            })
+            .map(drop)
+            .map_err(|why| format!("the sign-in cannot be waited for: {why}"))
+    }
+}
+
+fn slot_wants(state: &State, list: List) -> (bool, bool) {
+    match list {
+        List::Mine => (
+            state.mine.data.is_none() && !state.mine.loading,
+            state.mine.error.is_some(),
+        ),
+        List::Reviews => (
+            state.reviews.data.is_none() && !state.reviews.loading,
+            state.reviews.error.is_some(),
+        ),
+        List::Inbox => (
+            state.inbox.data.is_none() && !state.inbox.loading,
+            state.inbox.error.is_some(),
+        ),
+        List::Issues => (
+            state.issues.data.is_none() && !state.issues.loading,
+            state.issues.error.is_some(),
+        ),
+    }
+}
+
+fn clear_error(state: &mut State, list: List) {
+    match list {
+        List::Mine => state.mine.error = None,
+        List::Reviews => state.reviews.error = None,
+        List::Inbox => state.inbox.error = None,
+        List::Issues => state.issues.error = None,
+    }
+}
+
+/// Looks at `gh` and at who it is signed in as, and asks for the first lists.
+fn connect(shared: &Arc<Shared>) {
+    let set = |link: Link, login: Option<String>| {
+        let mut state = lock(&shared.state);
+        state.link = Some(link);
+        if login.is_some() {
+            state.login = login;
+        }
+        state.generation += 1;
+        drop(state);
+        shared.changed.notify_all();
+    };
+    if !shared.client.here() {
+        set(Link::Missing, None);
+        return;
+    }
+    match shared.client.viewer(&|| false) {
+        Ok(login) => {
+            set(Link::Ready, Some(login));
+            refresh_lists(shared);
+        }
+        Err(Problem::Missing) => set(Link::Missing, None),
+        Err(Problem::SignedOut(why)) => set(Link::SignedOut(why), None),
+        Err(Problem::RateLimited { until }) => {
+            let mut state = lock(&shared.state);
+            state.link = Some(Link::Ready);
+            state.paused = Some(until);
+            state.generation += 1;
+            drop(state);
+            shared.changed.notify_all();
+        }
+        Err(Problem::Failed(why)) => {
+            // `gh` answered, but not the person: it is not known whether they are signed in; the
+            // reason is on the list that is asked.
+            set(Link::Ready, None);
+            let mut state = lock(&shared.state);
+            state.mine.error = Some(why);
+            state.generation += 1;
+            drop(state);
+            shared.changed.notify_all();
+        }
+    }
+}
+
+/// Asks again for the lists the tabs' dots are of, and the one the page looks at.
+fn refresh_lists(shared: &Arc<Shared>) {
+    let shown = lock(&shared.state).shown;
+    fetch(shared, List::Mine);
+    fetch(shared, List::Reviews);
+    // (The inbox is asked each time as well: the dot of its tab is of it.)
+    fetch(shared, List::Inbox);
+    if shown == Some(List::Issues) {
+        fetch(shared, List::Issues);
+    }
+}
+
+fn tick(shared: &Weak<Shared>) {
+    let step = Duration::from_millis(500);
+    let mut waited = Duration::ZERO;
+    loop {
+        std::thread::sleep(step);
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        waited += step;
+        if waited >= shared.refresh_every {
+            waited = Duration::ZERO;
+            let (ready, paused) = {
+                let state = lock(&shared.state);
+                (state.link == Some(Link::Ready), state.paused)
+            };
+            let still =
+                paused.is_some_and(|until| until.is_none_or(|until| until > (shared.clock)()));
+            if ready && !still {
+                if paused.is_some() {
+                    lock(&shared.state).paused = None;
+                }
+                refresh_lists(&shared);
+            }
+        }
+    }
+}
+
+/// Asks for `list` in a thread of its own, unless it is being asked for.
+fn fetch(shared: &Arc<Shared>, list: List) {
+    {
+        let mut state = lock(&shared.state);
+        let loading = match list {
+            List::Mine => &mut state.mine.loading,
+            List::Reviews => &mut state.reviews.loading,
+            List::Inbox => &mut state.inbox.loading,
+            List::Issues => &mut state.issues.loading,
+        };
+        if *loading {
+            return;
+        }
+        *loading = true;
+        state.generation += 1;
+    }
+    shared.changed.notify_all();
+    let shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name(format!("ghpen-{}", list.id()))
+        .spawn({
+            let shared = Arc::clone(&shared);
+            move || {
+                let answer = load(&shared, list);
+                settle(&shared, list, answer);
+            }
+        });
+    if spawned.is_err() {
+        settle(
+            &shared,
+            list,
+            Err(Problem::Failed(
+                "a thread for asking GitHub could not be made".to_owned(),
+            )),
+        );
+    }
+}
+
+fn load(shared: &Shared, list: List) -> Result<Loaded, Problem> {
+    let client = &shared.client;
+    let never = || false;
+    let today = time::day_of((shared.clock)());
+    let since = time::days_before(&today, LATELY_DAYS);
+    match list {
+        List::Mine => {
+            let variables = json!({
+                "open": queries::search::mine_open(),
+                "merged": queries::search::mine_merged(&since),
+                "closed": queries::search::mine_closed(&since),
+            });
+            let data = client.graphql("MyPulls", &queries::my_pulls(), &variables, &never)?;
+            read::mine(&data).map(Loaded::Mine)
+        }
+        List::Reviews => {
+            let variables = json!({
+                "direct": queries::search::review_direct(),
+                "teams": queries::search::review_teams(),
+                "reviewed": queries::search::reviewed(),
+            });
+            let data =
+                client.graphql("ReviewPulls", &queries::review_pulls(), &variables, &never)?;
+            read::reviewing(&data).map(Loaded::Reviews)
+        }
+        List::Issues => {
+            let variables = json!({ "query": queries::search::assigned_issues() });
+            let data = client.graphql("MyIssues", queries::MY_ISSUES, &variables, &never)?;
+            read::issues(&data).map(Loaded::Issues)
+        }
+        List::Inbox => {
+            let text = client.rest("notifications?all=true&per_page=50", &never)?;
+            read::notes(&text).map(Loaded::Inbox)
+        }
+    }
+}
+
+fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
+    let epoch = (shared.clock)();
+    {
+        let mut state = lock(&shared.state);
+        macro_rules! put {
+            ($slot:ident, $value:expr) => {{
+                state.$slot.loading = false;
+                state.$slot.error = None;
+                state.$slot.data = Some($value);
+                state.$slot.at = Some(Instant::now());
+                state.$slot.at_epoch = Some(epoch);
+            }};
+        }
+        match answer {
+            Ok(Loaded::Mine(value)) => put!(mine, value),
+            Ok(Loaded::Reviews(value)) => put!(reviews, value),
+            Ok(Loaded::Issues(value)) => put!(issues, value),
+            Ok(Loaded::Inbox(value)) => put!(inbox, value),
+            Err(problem) => {
+                let words = problem.words();
+                match problem {
+                    Problem::Missing => state.link = Some(Link::Missing),
+                    Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
+                    Problem::RateLimited { until } => state.paused = Some(until),
+                    Problem::Failed(_) => {}
+                }
+                let slot_error = state.paused.is_none() && state.link == Some(Link::Ready);
+                match list {
+                    List::Mine => {
+                        state.mine.loading = false;
+                        state.mine.error = slot_error.then_some(words);
+                    }
+                    List::Reviews => {
+                        state.reviews.loading = false;
+                        state.reviews.error = slot_error.then_some(words);
+                    }
+                    List::Inbox => {
+                        state.inbox.loading = false;
+                        state.inbox.error = slot_error.then_some(words);
+                    }
+                    List::Issues => {
+                        state.issues.loading = false;
+                        state.issues.error = slot_error.then_some(words);
+                    }
+                }
+            }
+        }
+        state.generation += 1;
+    }
+    shared.changed.notify_all();
+}

@@ -1,0 +1,114 @@
+[
+ {
+  "id": "1001",
+  "unread": true,
+  "reason": "review_requested",
+  "updated_at": "2026-11-10T09:00:00Z",
+  "repository": {
+   "full_name": "acme/api"
+  },
+  "subject": {
+   "title": "Stream the audit log export",
+   "url": "https://api.github.com/repos/acme/api/pulls/235",
+   "type": "PullRequest"
+  }
+ },
+ {
+  "id": "1002",
+  "unread": true,
+  "reason": "mention",
+  "updated_at": "2026-11-10T09:00:00Z",
+  "repository": {
+   "full_name": "acme/api"
+  },
+  "subject": {
+   "title": "Should a 429 count against the plan quota?",
+   "url": "https://api.github.com/repos/acme/api/discussions/212",
+   "type": "Discussion"
+  }
+ },
+ {
+  "id": "1003",
+  "unread": true,
+  "reason": "comment",
+  "updated_at": "2026-11-09T09:00:00Z",
+  "repository": {
+   "full_name": "acme/web"
+  },
+  "subject": {
+   "title": "Move the settings page to the new router",
+   "url": "https://api.github.com/repos/acme/web/pulls/96",
+   "type": "PullRequest"
+  }
+ },
+ {
+  "id": "1004",
+  "unread": true,
+  "reason": "assign",
+  "updated_at": "2026-11-09T09:00:00Z",
+  "repository": {
+   "full_name": "acme/api"
+  },
+  "subject": {
+   "title": "Rate limit headers are missing on 304",
+   "url": "https://api.github.com/repos/acme/api/issues/224",
+   "type": "Issue"
+  }
+ },
+ {
+  "id": "1005",
+  "unread": false,
+  "reason": "ci_activity",
+  "updated_at": "2026-11-09T09:00:00Z",
+  "repository": {
+   "full_name": "acme/web"
+  },
+  "subject": {
+   "title": "Show the plan limit on the usage page",
+   "url": "https://api.github.com/repos/acme/web/pulls/88",
+   "type": "PullRequest"
+  }
+ },
+ {
+  "id": "1006",
+  "unread": false,
+  "reason": "subscribed",
+  "updated_at": "2026-11-08T09:00:00Z",
+  "repository": {
+   "full_name": "acme/cli"
+  },
+  "subject": {
+   "title": "v3.0.0-rc.1",
+   "url": null,
+   "type": "Release"
+  }
+ },
+ {
+  "id": "1007",
+  "unread": false,
+  "reason": "team_mention",
+  "updated_at": "2026-11-07T09:00:00Z",
+  "repository": {
+   "full_name": "acme/web"
+  },
+  "subject": {
+   "title": "Safari date picker shows the wrong month",
+   "url": "https://api.github.com/repos/acme/web/issues/140",
+   "type": "Issue"
+  }
+ },
+ {
+  "id": "1008",
+  "unread": false,
+  "reason": "state_change",
+  "updated_at": "2026-11-06T09:00:00Z",
+  "repository": {
+   "full_name": "acme/infra"
+  },
+  "subject": {
+   "title": "Move the deploy key to the vault",
+   "url": "https://api.github.com/repos/acme/infra/pulls/57",
+   "type": "PullRequest"
+  }
+ }
+]

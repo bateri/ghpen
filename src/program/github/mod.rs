@@ -1,0 +1,348 @@
+//! What GitHub says, asked with `gh` and nothing else: GraphQL (`gh api graphql --input -`, the body
+//! on stdin, one line) and REST (`gh api <path>`), as the person `gh` is signed in as. The program
+//! holds no key, runs no `gh auth token`, and puts no text of GitHub's or the person's in an argument
+//! of the child.
+//!
+//!   exec      running `gh` (a trait, so that a test says what it answers)
+//!   queries   the operations asked, by name
+//!   read      the answers read into the model
+//!   validate  what may stand in an argument
+
+pub mod exec;
+pub mod queries;
+pub mod read;
+pub mod validate;
+
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use exec::{Call, Gh, LIST_SECONDS, VERSION_SECONDS};
+
+/// Why GitHub did not say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// `gh` is not there.
+    Missing,
+    /// `gh` is there and not signed in to GitHub: what it says.
+    SignedOut(String),
+    /// GitHub asks to wait; until when (seconds since the epoch), where it said.
+    RateLimited { until: Option<u64> },
+    /// `gh` ran and GitHub did not tell it: the words.
+    Failed(String),
+}
+
+impl Problem {
+    /// The words for the person.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Missing => "gh, GitHub's command, is not installed".to_owned(),
+            Self::SignedOut(why) | Self::Failed(why) => why.clone(),
+            Self::RateLimited { .. } => "GitHub asks to wait".to_owned(),
+        }
+    }
+}
+
+/// The first line of what `gh` said, without its own `gh: ` before it.
+fn words(said: &str) -> String {
+    let line = said
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("GitHub did not answer");
+    let line = line.strip_prefix("gh: ").unwrap_or(line);
+    line.chars().take(300).collect()
+}
+
+/// Whether what `gh` said on failing is that it is not signed in to GitHub.
+fn signed_out(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    said.contains("gh auth login")
+        || said.contains("not logged")
+        || said.contains("authentication required")
+        || said.contains("(http 401)")
+        || said.contains("bad credentials")
+}
+
+/// Whether what was said is a rate limit.
+fn rate_limited(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    said.contains("rate limit") || said.contains("rate_limited") || said.contains("abuse detection")
+}
+
+/// GitHub, through one `gh`.
+pub struct Client {
+    gh: Arc<dyn Gh>,
+}
+
+impl Client {
+    #[must_use]
+    pub fn new(gh: Arc<dyn Gh>) -> Self {
+        Self { gh }
+    }
+
+    fn run(
+        &self,
+        args: &[String],
+        stdin: Option<&str>,
+        seconds: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<crate::work::runner::Ran, Problem> {
+        let call = Call {
+            args,
+            stdin,
+            limit: Duration::from_secs(seconds),
+        };
+        match self.gh.run(&call, stopped) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Err(Problem::Missing),
+            Err(why) if why.kind() == io::ErrorKind::TimedOut => Err(Problem::Failed(format!(
+                "GitHub did not answer in {seconds} seconds"
+            ))),
+            Err(why) => Err(Problem::Failed(format!("gh could not be run: {why}"))),
+            Ok(ran) => Ok(ran),
+        }
+    }
+
+    /// Whether `gh` is there: `gh --version`, which asks GitHub nothing. A `gh` that does not say its
+    /// version is not one.
+    #[must_use]
+    pub fn here(&self) -> bool {
+        self.run(&["--version".to_owned()], None, VERSION_SECONDS, &|| false)
+            .is_ok_and(|ran| ran.ok)
+    }
+
+    /// What was said of a failed run, as a problem.
+    fn refused(&self, ran: &crate::work::runner::Ran, stopped: &dyn Fn() -> bool) -> Problem {
+        let said = format!("{}\n{}", ran.err, ran.out);
+        if signed_out(&said) {
+            Problem::SignedOut(words(&ran.err))
+        } else if rate_limited(&said) {
+            Problem::RateLimited {
+                until: self.rate_reset(stopped),
+            }
+        } else {
+            Problem::Failed(words(&ran.reason(&ran.out)))
+        }
+    }
+
+    /// When the limit GitHub asked to wait for is over: what `gh api rate_limit` says (asking it
+    /// costs no call of the limit).
+    fn rate_reset(&self, stopped: &dyn Fn() -> bool) -> Option<u64> {
+        let args = ["api".to_owned(), "rate_limit".to_owned()];
+        let ran = self.run(&args, None, VERSION_SECONDS, stopped).ok()?;
+        let value: Value = serde_json::from_str(&ran.out).ok()?;
+        let resources = value.get("resources")?.as_object()?;
+        let spent = resources
+            .values()
+            .filter(|resource| resource.get("remaining").and_then(Value::as_u64) == Some(0))
+            .filter_map(|resource| resource.get("reset").and_then(Value::as_u64))
+            .max();
+        spent.or_else(|| resources.get("graphql")?.get("reset")?.as_u64())
+    }
+
+    /// Asks GitHub's GraphQL the operation `name` of `query`, with `variables`, and gives its `data`.
+    /// The body is one line on the child's stdin (a raw line break in it is `HTTP 400`).
+    ///
+    /// # Errors
+    ///
+    /// Why GitHub did not say.
+    pub fn graphql(
+        &self,
+        name: &str,
+        query: &str,
+        variables: &Value,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Value, Problem> {
+        let body =
+            json!({ "operationName": name, "query": query, "variables": variables }).to_string();
+        let args: Vec<String> = ["api", "graphql", "--input", "-"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let ran = self.run(&args, Some(&body), LIST_SECONDS, stopped)?;
+        let answer: Option<Value> = serde_json::from_str(&ran.out).ok();
+        if !ran.ok {
+            // (A refused call's body is on stdout as well as its words on stderr.)
+            return Err(self.refused(&ran, stopped));
+        }
+        let Some(answer) = answer else {
+            return Err(Problem::Failed(
+                "GitHub answered with what is not JSON".to_owned(),
+            ));
+        };
+        let data = answer.get("data").filter(|data| !data.is_null());
+        if let Some(errors) = answer.get("errors").and_then(Value::as_array)
+            && data.is_none()
+        {
+            let first = errors.first();
+            let message = first
+                .and_then(|error| error.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("GitHub did not answer");
+            if first
+                .and_then(|error| error.get("type"))
+                .and_then(Value::as_str)
+                == Some("RATE_LIMITED")
+                || rate_limited(message)
+            {
+                return Err(Problem::RateLimited {
+                    until: self.rate_reset(stopped),
+                });
+            }
+            return Err(Problem::Failed(words(message)));
+        }
+        data.cloned()
+            .ok_or_else(|| Problem::Failed("GitHub answered with no data".to_owned()))
+    }
+
+    /// Asks GitHub's REST `path` (`notifications?all=true`) and gives what it says, as text.
+    ///
+    /// # Errors
+    ///
+    /// Why GitHub did not say.
+    pub fn rest(&self, path: &str, stopped: &dyn Fn() -> bool) -> Result<String, Problem> {
+        let args = vec!["api".to_owned(), path.to_owned()];
+        let ran = self.run(&args, None, LIST_SECONDS, stopped)?;
+        if ran.ok {
+            Ok(ran.out)
+        } else {
+            Err(self.refused(&ran, stopped))
+        }
+    }
+
+    /// Who `gh` is signed in as.
+    ///
+    /// # Errors
+    ///
+    /// Why GitHub did not say.
+    pub fn viewer(&self, stopped: &dyn Fn() -> bool) -> Result<String, Problem> {
+        let data = self.graphql("Viewer", queries::VIEWER, &json!({}), stopped)?;
+        read::viewer(&data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::work::runner::Ran;
+
+    /// A `gh` that answers what it is given, and keeps what it was asked.
+    struct Scripted {
+        answers: Mutex<Vec<io::Result<Ran>>>,
+        asked: Mutex<Vec<(Vec<String>, Option<String>)>>,
+    }
+
+    impl Scripted {
+        fn new(mut answers: Vec<io::Result<Ran>>) -> Arc<Self> {
+            answers.reverse();
+            Arc::new(Self {
+                answers: Mutex::new(answers),
+                asked: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl Gh for Scripted {
+        fn run(&self, call: &Call<'_>, _: &dyn Fn() -> bool) -> io::Result<Ran> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((call.args.to_vec(), call.stdin.map(str::to_owned)));
+            self.answers
+                .lock()
+                .unwrap()
+                .pop()
+                .unwrap_or_else(|| Err(io::Error::other("no more answers")))
+        }
+    }
+
+    fn said(ok: bool, out: &str, err: &str) -> io::Result<Ran> {
+        Ok(Ran {
+            ok,
+            out: out.to_owned(),
+            err: err.to_owned(),
+        })
+    }
+
+    #[test]
+    fn a_graphql_call_puts_its_body_on_stdin_as_one_line_and_none_of_it_in_the_arguments() {
+        let gh = Scripted::new(vec![said(
+            true,
+            r#"{"data":{"viewer":{"login":"ada"}}}"#,
+            "",
+        )]);
+        let client = Client::new(gh.clone());
+        let login = client.viewer(&|| false).unwrap();
+        assert_eq!(login, "ada");
+        let asked = gh.asked.lock().unwrap();
+        assert_eq!(asked[0].0, ["api", "graphql", "--input", "-"]);
+        let body = asked[0].1.as_ref().unwrap();
+        assert!(!body.contains('\n'));
+        assert!(body.contains(r#""operationName":"Viewer""#));
+    }
+
+    #[test]
+    fn a_gh_that_is_not_there_is_missing_and_one_that_asks_to_sign_in_is_signed_out() {
+        let gone = Client::new(Arc::new(exec::Absent));
+        assert_eq!(gone.viewer(&|| false), Err(Problem::Missing));
+        assert!(!gone.here());
+        let out = Client::new(Scripted::new(vec![said(
+            false,
+            "",
+            "To get started with GitHub CLI, please run:  gh auth login\n",
+        )]));
+        assert!(matches!(out.viewer(&|| false), Err(Problem::SignedOut(_))));
+    }
+
+    #[test]
+    fn a_rate_limit_is_told_with_the_hour_it_is_over_where_gh_says_it() {
+        let reset = r#"{"resources":{"core":{"remaining":4000,"reset":1000},"graphql":{"remaining":0,"reset":1795000000}}}"#;
+        let client = Client::new(Scripted::new(vec![
+            said(
+                true,
+                r#"{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#,
+                "",
+            ),
+            said(true, reset, ""),
+        ]));
+        assert_eq!(
+            client.viewer(&|| false),
+            Err(Problem::RateLimited {
+                until: Some(1_795_000_000)
+            })
+        );
+    }
+
+    #[test]
+    fn partial_data_with_errors_is_taken_and_errors_without_data_are_the_reason() {
+        let partial = Client::new(Scripted::new(vec![said(
+            true,
+            r#"{"data":{"viewer":{"login":"ada"}},"errors":[{"message":"SAML"}]}"#,
+            "",
+        )]));
+        assert_eq!(partial.viewer(&|| false).unwrap(), "ada");
+        let none = Client::new(Scripted::new(vec![said(
+            true,
+            r#"{"data":null,"errors":[{"message":"Field 'x' doesn't exist"}]}"#,
+            "",
+        )]));
+        assert_eq!(
+            none.viewer(&|| false),
+            Err(Problem::Failed("Field 'x' doesn't exist".to_owned()))
+        );
+    }
+
+    #[test]
+    fn what_gh_says_of_a_failure_is_its_first_line_without_its_own_prefix() {
+        assert_eq!(
+            words("\ngh: Not Found (HTTP 404)\nmore"),
+            "Not Found (HTTP 404)"
+        );
+        assert_eq!(words(""), "GitHub did not answer");
+    }
+}

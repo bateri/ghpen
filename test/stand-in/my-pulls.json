@@ -1,0 +1,1185 @@
+{
+ "data": {
+  "open": {
+   "issueCount": 10,
+   "nodes": [
+    {
+     "id": "PR_acme_api_231",
+     "number": 231,
+     "title": "Add per-key rate limits to the public API",
+     "url": "https://github.com/acme/api/pull/231",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "CHANGES_REQUESTED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/rate-limits",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docs",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_web_96",
+     "number": 96,
+     "title": "Move the settings page to the new router",
+     "url": "https://github.com/acme/web/pull/96",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "CONFLICTING",
+     "mergeStateStatus": "DIRTY",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-96",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_226",
+     "number": 226,
+     "title": "Drop the v1 usage endpoint",
+     "url": "https://github.com/acme/api/pull/226",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "headRefName": "ada/pr-226",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test (macos)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_227",
+     "number": 227,
+     "title": "Return 429 with a Retry-After header",
+     "url": "https://github.com/acme/api/pull/227",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/retry-after",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_infra_61",
+     "number": 61,
+     "title": "Pin the runner image to Ubuntu 24.04",
+     "url": "https://github.com/acme/infra/pull/61",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-06T10:00:00Z",
+     "headRefName": "ada/pr-61",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/infra"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_web_88",
+     "number": 88,
+     "title": "Show the plan limit on the usage page",
+     "url": "https://github.com/acme/web/pull/88",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/pr-88",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "PENDING",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_229",
+     "number": 229,
+     "title": "Cache the pricing table at the edge",
+     "url": "https://github.com/acme/api/pull/229",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-229",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_docs_40",
+     "number": 40,
+     "title": "Write the 3.0 migration guide",
+     "url": "https://github.com/acme/docs/pull/40",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-05T10:00:00Z",
+     "headRefName": "ada/pr-40",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/docs"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": null
+    },
+    {
+     "id": "PR_acme_api_233",
+     "number": 233,
+     "title": "Try a sliding window in Redis",
+     "url": "https://github.com/acme/api/pull/233",
+     "isDraft": true,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "ada/pr-233",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "PENDING",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_bateri_ghpen_17",
+     "number": 17,
+     "title": "Play a sound when checks finish",
+     "url": "https://github.com/bateri/ghpen/pull/17",
+     "isDraft": true,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-04T10:00:00Z",
+     "headRefName": "ada/pr-17",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "bateri/ghpen"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "merged": {
+   "issueCount": 12,
+   "nodes": [
+    {
+     "id": "PR_acme_web_200",
+     "number": 200,
+     "title": "Bump the HTTP client",
+     "url": "https://github.com/acme/web/pull/200",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "ada/pr-200",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_201",
+     "number": 201,
+     "title": "Fix the retry loop",
+     "url": "https://github.com/acme/api/pull/201",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/pr-201",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_202",
+     "number": 202,
+     "title": "Add the usage export",
+     "url": "https://github.com/acme/api/pull/202",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-202",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_web_203",
+     "number": 203,
+     "title": "Remove the old flag",
+     "url": "https://github.com/acme/web/pull/203",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "headRefName": "ada/pr-203",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_204",
+     "number": 204,
+     "title": "Tidy the error types",
+     "url": "https://github.com/acme/api/pull/204",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-06T10:00:00Z",
+     "headRefName": "ada/pr-204",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_205",
+     "number": 205,
+     "title": "Log the key id",
+     "url": "https://github.com/acme/api/pull/205",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-05T10:00:00Z",
+     "headRefName": "ada/pr-205",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_web_206",
+     "number": 206,
+     "title": "Document the limits",
+     "url": "https://github.com/acme/web/pull/206",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-04T10:00:00Z",
+     "headRefName": "ada/pr-206",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_207",
+     "number": 207,
+     "title": "Speed up the CI cache",
+     "url": "https://github.com/acme/api/pull/207",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-03T10:00:00Z",
+     "headRefName": "ada/pr-207",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_208",
+     "number": 208,
+     "title": "Rename the quota module",
+     "url": "https://github.com/acme/api/pull/208",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-02T10:00:00Z",
+     "headRefName": "ada/pr-208",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_web_209",
+     "number": 209,
+     "title": "Add a health endpoint",
+     "url": "https://github.com/acme/web/pull/209",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "ada/pr-209",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_210",
+     "number": 210,
+     "title": "Drop Node 18",
+     "url": "https://github.com/acme/api/pull/210",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/pr-210",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_211",
+     "number": 211,
+     "title": "Update the changelog",
+     "url": "https://github.com/acme/api/pull/211",
+     "isDraft": false,
+     "state": "MERGED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-211",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "closed": {
+   "issueCount": 3,
+   "nodes": [
+    {
+     "id": "PR_acme_api_210",
+     "number": 210,
+     "title": "Try the old queue again",
+     "url": "https://github.com/acme/api/pull/210",
+     "isDraft": false,
+     "state": "CLOSED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/pr-210",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": null
+    },
+    {
+     "id": "PR_acme_api_211",
+     "number": 211,
+     "title": "Experiment: sharded counters",
+     "url": "https://github.com/acme/api/pull/211",
+     "isDraft": false,
+     "state": "CLOSED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-211",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": null
+    },
+    {
+     "id": "PR_acme_api_212",
+     "number": 212,
+     "title": "Duplicate of the rate limit work",
+     "url": "https://github.com/acme/api/pull/212",
+     "isDraft": false,
+     "state": "CLOSED",
+     "mergeable": "UNKNOWN",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "headRefName": "ada/pr-212",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": null
+    }
+   ]
+  }
+ }
+}

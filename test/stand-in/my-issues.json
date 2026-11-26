@@ -1,0 +1,131 @@
+{
+ "data": {
+  "search": {
+   "nodes": [
+    {
+     "id": "I_acme_api_224",
+     "number": 224,
+     "title": "Rate limit headers are missing on 304",
+     "url": "https://github.com/acme/api/issues/224",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "api",
+        "color": "0075ca"
+       }
+      ]
+     },
+     "status": null
+    },
+    {
+     "id": "I_acme_web_143",
+     "number": 143,
+     "title": "Show the reset time on the usage page",
+     "url": "https://github.com/acme/web/issues/143",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/web"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "web",
+        "color": "a2eeef"
+       }
+      ]
+     },
+     "status": null
+    },
+    {
+     "id": "I_bateri_ghpen_12",
+     "number": 12,
+     "title": "Remember the last list between runs",
+     "url": "https://github.com/bateri/ghpen/issues/12",
+     "updatedAt": "2026-11-04T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "bateri/ghpen"
+     },
+     "labels": {
+      "nodes": []
+     },
+     "status": null
+    },
+    {
+     "id": "I_acme_api_218",
+     "number": 218,
+     "title": "Let a key be limited to read-only endpoints",
+     "url": "https://github.com/acme/api/issues/218",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "api",
+        "color": "0075ca"
+       },
+       {
+        "name": "security",
+        "color": "e99695"
+       }
+      ]
+     },
+     "status": null
+    },
+    {
+     "id": "I_acme_docs_37",
+     "number": 37,
+     "title": "Document the webhook signature",
+     "url": "https://github.com/acme/docs/issues/37",
+     "updatedAt": "2026-11-06T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/docs"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "docs",
+        "color": "0e8a16"
+       }
+      ]
+     },
+     "status": null
+    },
+    {
+     "id": "I_acme_infra_55",
+     "number": 55,
+     "title": "Archive build logs older than a year",
+     "url": "https://github.com/acme/infra/issues/55",
+     "updatedAt": "2026-11-03T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/infra"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "infra",
+        "color": "5319e7"
+       }
+      ]
+     },
+     "status": null
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,91 @@
+# The page and the program
+
+The page (`src/view/`) and the program (`src/program/`) talk only through what is written here:
+calls the page makes, and a topic it listens to. A change to one starts in this file. The code that
+answers is `src/program/api/`; the page's own side is `src/view/parts/`.
+
+**Units.** Time is seconds since the epoch where it is a moment. Members are `camelCase`.
+
+**Errors.** A call that cannot be done answers with an error: `bad-params` (the params are not what
+the call takes: a member it does not know, a value out of range; the words say which), `not-found`
+(no such call), `internal` (the program failed) and `unavailable` (a pane cannot be made from here:
+ghpen is not in a pane of bateri, or `bateri` is not in the `PATH`; the words say which). The words of
+an error are for the person and never hold a login: ghpen holds none.
+
+**GitHub.** Only `gh`, GitHub's own command, talks to GitHub, as the person is signed in to it. ghpen
+holds no key and never asks `gh` for one. Every question is a read; the program runs `gh` with no shell,
+its arguments a list, and a GraphQL body on its stdin. Nothing written to GitHub is in this file yet.
+
+## Calls
+
+### `boot`
+
+What the page needs before it draws, once; and the program starts looking for `gh` and for the person
+if it has not begun (listening to the topic `lists` begins it too). Params: none.
+
+Result: `version` (ghpen's), `gh` (`present` or `missing`: whether `gh` is in the `PATH`), `inBateri`
+(ghpen runs in a pane of bateri, where a pane can be made), `noPane` (why a pane cannot be made here,
+or `null`), `panel` (how wide the person last left what stands beside the list, points, or `null`) and
+`list` (the list the person last looked at, or `null`).
+
+### `view`
+
+The list the page looks at, with what the program holds of it. Asking for it also asks `gh` for it,
+where it is not held yet.
+
+Params: `list` (`mine`, `reviews`, `inbox` or `issues`), `filter` (the words that narrow it, at most 200
+characters; a row is kept if its title, its repository, its number, its branch or its author has every word of them, and a notification's reason too), `folds`
+(the groups the person folded, `true`, or opened, `false`, by key, at most 64; the rest are as they
+begin) and `seq` (the number of this call among the page's: calls run at the same time and may end out
+of their order, and the page takes the newest). The page's own day, `today`, is read and not used yet.
+
+Result: `list`, `seq`, `phase` (`loading`, `ready`, `error` or `paused`), `error` (the words, or
+`null`), `until` (where GitHub asked to wait: when, or `null`), `groups`, `total` (the rows the list
+holds), `matched` (how many the filter keeps), `count` (the number the list's button says: the open
+pull requests, what waits for a review, the unread notifications, the issues), `updated` (when the
+list last came) and `generation`.
+
+A group is `key` (`mine:needs`, `mine:ready`, `mine:review`, `mine:draft`, `mine:merged`,
+`mine:closed`, `reviews:you`, `reviews:teams`, `reviews:done`, `inbox:unread`, `inbox:read`, and an
+issue's status as `issues:<name>`), `name`, `count`, `folded` and `rows` (none where it is folded).
+
+A row is `id` (`owner/repo#number`, a notification's `thread:<id>`), `kind` (`pr`, `issue`,
+`discussion`, `release` or `other`), `repo`, `short` (the repository by the shortest name that is
+unique in the list; `owner/repo` where two owners have the same), `number`, `title`, `url`, `state`
+(`open`, `draft`, `merged` or `closed`), `checks` (`pass`, `fail`, `run` or `none`), `failed` (how many
+checks failed), `word` (`Conflicts`, `Changes`, `Approved`, `Waiting` or none, in that order of
+priority), `author`, `date` (as the list writes it, `Nov 9`), `labels` (`name`, `color`), `reason` (what a
+notification says), `unread` and `thread`. A member that does not apply to a kind is left out.
+
+### `refresh`
+
+Asks `gh` for the lists again, and for `gh` and the person where they were not found. The lists are also
+asked for again every five minutes while the page is open. Params: none. Result: `{}`.
+
+### `sign_in`
+
+Opens a pane beside this one that runs `gh auth login`, waits for it to end and looks again. Only in a
+pane of bateri: elsewhere `unavailable`, with the words that say why. The arguments are fixed. Params:
+none. Result: `{}`.
+
+### `remember_list`
+
+Keeps the list the person looks at, for the next `boot`. Params: `list`, one of the four. Result: `{}`.
+
+### `panel_width`
+
+Keeps how wide the person left what stands beside the list, for the next `boot`. Params: `width`
+(1 to 4000, points). Result: `{}`. What is kept is in `$XDG_STATE_HOME/ghpen/prefs.json`
+(`~/.local/state/ghpen`), which holds these two and nothing of GitHub's.
+
+## Topic
+
+### `lists`
+
+Told whenever the program holds something new, and at once when the page begins to listen. Listening
+begins the program's asking `gh`. The message is `generation` (it goes up with every change: the page
+asks `view` again when it does), `link` (`unknown`, `missing`, `signed-out` or `ready`), `signedOut`
+(what `gh` said where the person is not signed in, or `null`), `login` (who the person is, or `null`),
+`signingIn` (a pane of `sign_in` is open), `paused` (where GitHub asked to wait: `{ until }`, or `null`;
+nothing is asked until then, or until `refresh`) and `dots` (`reviews`: a review is asked of the person
+directly; `inbox`: a notification is unread).

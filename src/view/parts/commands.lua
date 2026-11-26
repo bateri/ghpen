@@ -1,0 +1,152 @@
+-- The commands of the page, once: the id, the title, the group and the keys each has. The palette,
+-- the card of keys, the line of keys and the host's list of commands are all made of this table, so
+-- that a key is written in one place. `native` are the keys the page reads itself from the
+-- keyboard (the cursor's); they are listed and shown, but not given to the host, which would take
+-- them from the field that has the keyboard.
+
+local kit = require("../lib/kit")
+
+local commands = {}
+
+local TABLE = {
+	{ id = "down", title = "Next pull request", group = "Move", keys = { "down", "j" }, native = true },
+	{ id = "up", title = "Previous pull request", group = "Move", keys = { "up", "k" }, native = true },
+	{ id = "first", title = "First pull request", group = "Move", keys = { "home" }, native = true },
+	{ id = "last", title = "Last pull request", group = "Move", keys = { "end" }, native = true },
+	{ id = "fold", title = "Close the group", group = "Move", keys = { "left" }, when = "shown" },
+	{ id = "unfold", title = "Open the group", group = "Move", keys = { "right" }, when = "shown" },
+	{ id = "open", title = "Open", group = "Pull request", keys = { "enter", "o" }, native = true },
+	{ id = "link", title = "Open on GitHub", group = "Pull request", keys = { "shift+o" }, when = "linkable" },
+	{ id = "copy_id", title = "Copy the reference", group = "Copy", keys = { "mod+shift+i" }, when = "single" },
+	{ id = "copy_link", title = "Copy the link", group = "Copy", keys = { "mod+shift+l" }, when = "single" },
+	{ id = "lists", title = "Go to a list", group = "Everywhere", keys = { "g" }, when = "headed" },
+	{ id = "list_mine", title = "Show my pull requests", group = "Everywhere", keys = { "1" }, when = "headed" },
+	{ id = "list_reviews", title = "Show the reviews", group = "Everywhere", keys = { "2" }, when = "headed" },
+	{ id = "list_inbox", title = "Show the inbox", group = "Everywhere", keys = { "3" }, when = "headed" },
+	{ id = "list_issues", title = "Show my issues", group = "Everywhere", keys = { "4" }, when = "headed" },
+	{ id = "filter", title = "Filter the list", group = "Everywhere", keys = { "/" }, when = "headed" },
+	{ id = "refresh", title = "Ask GitHub again", group = "Everywhere", keys = { "mod+r" }, when = "keyed" },
+	{ id = "copy_login", title = "Copy gh auth login", group = "Everywhere", keys = { "mod+shift+c" }, when = "signed_out" },
+	{ id = "palette", title = "Find a command", group = "Everywhere", keys = { "mod+k" }, when = "chord" },
+	{ id = "help", title = "Show the keys", group = "Everywhere", keys = { "?" }, when = "helpable" },
+	{ id = "back", title = "Go back", group = "Everywhere", keys = { "escape" }, native = true },
+}
+
+-- The conditions, by name; page.lua gives them: what the page shows, never where the keyboard is
+-- (a condition that must know the keyboard says so in its name: `idle`).
+commands.when = {}
+
+function commands.all()
+	return TABLE
+end
+
+function commands.get(id)
+	for _, command in TABLE do
+		if command.id == id then
+			return command
+		end
+	end
+	return nil
+end
+
+-- The words of the first key of `id`, or nil.
+function commands.first(id)
+	local command = commands.get(id)
+	return command ~= nil and command.keys[1] or nil
+end
+
+-- The first key of `id` as this keyboard writes it.
+function commands.label(id)
+	local first = commands.first(id)
+	return first ~= nil and kit.keys_of(first) or nil
+end
+
+-- Whether `command` can be done now.
+function commands.enabled(command)
+	local name = command.when
+	if name == nil then
+		return true
+	end
+	local when = commands.when[name]
+	return when ~= nil and when() == true
+end
+
+-- The entries given to the library, by id: the library keeps these tables and writes their keys
+-- every time the page is drawn, so that `settle` can change them.
+local LIBRARY = {}
+
+-- The list for the library's `ui.commands`: what the host is given, each with its `when` made a
+-- function.
+function commands.for_library()
+	local out = {}
+	for _, command in TABLE do
+		if not command.native then
+			local entry = {
+				id = command.id,
+				title = command.title,
+				group = command.group,
+				keys = command.keys,
+				when = function()
+					return commands.enabled(command)
+				end,
+			}
+			LIBRARY[command.id] = entry
+			out[#out + 1] = entry
+		end
+	end
+	return out
+end
+
+-- Whether `command` lists `words` among its keys.
+local function lists(command, words)
+	for _, keys in command.keys do
+		if keys == words then
+			return true
+		end
+	end
+	return false
+end
+
+-- Commands share keys, and the host gives a key to the first command that lists it, whether it can be
+-- done or not. So a key that several list is written on one of them: the first that can be done now,
+-- else the first. Before the page is drawn.
+function commands.settle()
+	for _, command in TABLE do
+		local entry = LIBRARY[command.id]
+		if entry ~= nil then
+			local kept = {}
+			for _, words in command.keys do
+				local owner = nil
+				for _, other in TABLE do
+					if not other.native and lists(other, words) then
+						if owner == nil or (not commands.enabled(owner) and commands.enabled(other)) then
+							owner = other
+						end
+					end
+				end
+				if owner == command then
+					kept[#kept + 1] = words
+				end
+			end
+			entry.keys = kept
+		end
+	end
+end
+
+-- The commands that can be done now and are not the cursor's keys, as the items of the palette.
+function commands.items()
+	local items = {}
+	for _, command in TABLE do
+		if not command.native and not command.hidden and commands.enabled(command) then
+			items[#items + 1] = {
+				key = command.id,
+				title = command.title,
+				hint = command.group,
+				keys = command.keys,
+			}
+		end
+	end
+	return items
+end
+
+return commands

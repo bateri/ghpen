@@ -1,0 +1,607 @@
+//! The page (src/view/) and the program's own handlers in one process, as a terminal runs them: the
+//! kit's interpreter under pencere's host with no screen (`pencere-drive`), a clock the test moves,
+//! the calls and the topic of `api/` served as `serve` serves them, over a `gh` of memory that answers
+//! with the fixtures of test/stand-in/. Nothing here starts a process, reaches GitHub or reads the
+//! person's login. What the page shows is read as words; what the person does is done to it as a
+//! terminal does it.
+//!
+//! Each opens the interpreter (compiled once a run): `make test-page` runs them, in `make check`.
+
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use pencere_drive::headless::{Error, Headless, InProcess};
+
+use crate::github::exec::{Call, Gh};
+use crate::options;
+use crate::session::Session;
+use crate::state::Paths;
+use crate::work::Setup;
+use crate::work::runner::{Ran, Runner};
+
+/// A page as large as the docs' pictures, a page in the band where the head has the list's button, and
+/// an 80 by 24 pane.
+pub(crate) const WIDE: (f32, f32) = (1280.0, 800.0);
+pub(crate) const MID: (f32, f32) = (1000.0, 720.0);
+pub(crate) const PANE: (f32, f32) = (680.0, 440.0);
+
+/// How long a test waits for what the program says on its own (a list, a call).
+pub(crate) const WITHIN: Duration = Duration::from_secs(20);
+
+pub(crate) type Page = Headless<InProcess>;
+
+const VIEWER: &str = include_str!("../../test/stand-in/viewer.json");
+const MY_PULLS: &str = include_str!("../../test/stand-in/my-pulls.json");
+const MY_PULLS_DONE: &str = include_str!("../../test/stand-in/my-pulls-done.json");
+const REVIEW_PULLS: &str = include_str!("../../test/stand-in/review-pulls.json");
+const MY_ISSUES: &str = include_str!("../../test/stand-in/my-issues.json");
+const NOTIFICATIONS: &str = include_str!("../../test/stand-in/notifications.json");
+const RATE_LIMIT: &str = include_str!("../../test/stand-in/rate-limit.json");
+const RATE_LIMITED: &str = include_str!("../../test/stand-in/rate-limited.json");
+
+/// How the `gh` of a test stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Mode {
+    /// There, and signed in.
+    Fine,
+    /// Not installed.
+    Missing,
+    /// Installed, no account signed in.
+    SignedOut,
+    /// GitHub answers with an error.
+    Failing,
+    /// GitHub asks to wait.
+    RateLimited,
+}
+
+/// `gh` as a test has it. What it was asked is kept: the arguments of each run, and for a GraphQL call
+/// the name of its operation.
+pub(crate) struct Canned {
+    mode: Mutex<Mode>,
+    asked: Mutex<Vec<(Vec<String>, String)>>,
+    /// The checks that were running have ended.
+    done: Mutex<bool>,
+}
+
+impl Canned {
+    pub(crate) fn new(mode: Mode) -> Arc<Self> {
+        Arc::new(Self {
+            mode: Mutex::new(mode),
+            asked: Mutex::new(Vec::new()),
+            done: Mutex::new(false),
+        })
+    }
+
+    pub(crate) fn set_mode(&self, mode: Mode) {
+        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+    }
+
+    /// From now on the checks that were running have ended.
+    pub(crate) fn finish_checks(&self) {
+        *self.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// How many times the operation `name` was asked.
+    pub(crate) fn times(&self, name: &str) -> usize {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, operation)| operation == name)
+            .count()
+    }
+
+    /// Every run of `gh`, as its arguments joined.
+    pub(crate) fn runs(&self) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(args, _)| args.join(" "))
+            .collect()
+    }
+
+    fn operation(call: &Call<'_>) -> String {
+        call.stdin
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .and_then(|value| value["operationName"].as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+fn ran(ok: bool, out: &str, err: &str) -> io::Result<Ran> {
+    Ok(Ran {
+        ok,
+        out: out.to_owned(),
+        err: err.to_owned(),
+    })
+}
+
+impl Gh for Canned {
+    fn run(&self, call: &Call<'_>, _: &dyn Fn() -> bool) -> io::Result<Ran> {
+        let operation = Self::operation(call);
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((call.args.to_vec(), operation.clone()));
+        let mode = *self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        let args: Vec<&str> = call.args.iter().map(String::as_str).collect();
+        if mode == Mode::Missing {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "gh is not there"));
+        }
+        if args == ["--version"] {
+            return ran(true, "gh version 2.82.1 (stand-in)\n", "");
+        }
+        match mode {
+            Mode::SignedOut => {
+                return ran(
+                    false,
+                    "",
+                    "To get started with GitHub CLI, please run:  gh auth login\n",
+                );
+            }
+            Mode::Failing => {
+                return ran(
+                    false,
+                    "",
+                    "gh: Something went wrong on GitHub's side (HTTP 502)\n",
+                );
+            }
+            Mode::RateLimited => {
+                if args.starts_with(&["api", "rate_limit"]) {
+                    return ran(true, RATE_LIMIT, "");
+                }
+                return ran(
+                    false,
+                    RATE_LIMITED,
+                    "gh: API rate limit already exceeded for user ID 1. (HTTP 403)\n",
+                );
+            }
+            Mode::Fine | Mode::Missing => {}
+        }
+        if args.starts_with(&["api", "graphql"]) {
+            let done = *self.done.lock().unwrap_or_else(PoisonError::into_inner);
+            let body = match operation.as_str() {
+                "Viewer" => VIEWER,
+                "MyPulls" if done => MY_PULLS_DONE,
+                "MyPulls" => MY_PULLS,
+                "ReviewPulls" => REVIEW_PULLS,
+                "MyIssues" => MY_ISSUES,
+                other => {
+                    return ran(
+                        false,
+                        "",
+                        &format!("a query the test does not know: {other}"),
+                    );
+                }
+            };
+            return ran(true, body, "");
+        }
+        if args.starts_with(&["api", "rate_limit"]) {
+            return ran(true, RATE_LIMIT, "");
+        }
+        if args.len() >= 2 && args[0] == "api" && args[1].starts_with("notifications") {
+            return ran(true, NOTIFICATIONS, "");
+        }
+        ran(
+            false,
+            "",
+            &format!("a command the test does not know: {}", args.join(" ")),
+        )
+    }
+}
+
+/// What a test has of `bateri`: every run is kept, and nothing is started.
+pub(crate) struct Panes {
+    pub(crate) runs: Mutex<Vec<(String, Vec<String>)>>,
+}
+
+impl Panes {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            runs: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl Runner for Panes {
+    fn run_with(
+        &self,
+        program: &str,
+        args: &[String],
+        _: Option<&Path>,
+        _: &[(&str, &str)],
+    ) -> io::Result<Ran> {
+        self.runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((program.to_owned(), args.to_vec()));
+        ran(true, "", "")
+    }
+}
+
+/// What the page's module is held to. The tests say what the page shows and does, not how fast a
+/// machine is: a runner under load takes ten times as long as one at rest, so the kit's 250 ms a
+/// call and 2 s to start, which are the wall clock's, are far wider here by default. With
+/// `GHPEN_CALL_MS` set (`make check-timing`) a call is held to that many milliseconds.
+pub(crate) fn limits(call_ms: Option<u64>) -> pencere_sandbox::ModuleLimits {
+    let kit = pencere_sandbox::ModuleLimits::default();
+    match call_ms {
+        Some(ms) => pencere_sandbox::ModuleLimits {
+            call: Duration::from_millis(ms),
+            ..kit
+        },
+        None => pencere_sandbox::ModuleLimits {
+            call: GENEROUS_CALL,
+            start: GENEROUS_CALL * 6,
+            ..kit
+        },
+    }
+}
+
+/// A call of the page, in a test that is not about time: forty times the kit's.
+const GENEROUS_CALL: Duration = Duration::from_secs(10);
+
+/// A session over `gh`, in a pane of bateri where `in_bateri`: the state is kept in nobody's folder
+/// (`state`), the lists are asked for again only when the page says so.
+pub(crate) fn session_over(gh: &Arc<Canned>, in_bateri: bool, panes: &Arc<Panes>) -> Arc<Session> {
+    let setup = Setup {
+        path: vec![stand_in_bin()],
+        in_bateri,
+        folder: None,
+    };
+    Arc::new(Session::new(
+        Arc::clone(gh) as Arc<dyn Gh>,
+        Paths { state: None },
+        setup,
+        Arc::clone(panes) as Arc<dyn Runner>,
+        Duration::from_secs(3600),
+    ))
+}
+
+/// The directory of the stand-in commands (`bateri` and the agents are there as files that can be run:
+/// what the program looks for in the `PATH`; nothing runs them).
+pub(crate) fn stand_in_bin() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("test/stand-in/bin")
+}
+
+/// The page on the handlers of `session`, at `size`, until it says `ready`.
+pub(crate) fn open(
+    session: &Arc<Session>,
+    size: (f32, f32),
+    fonts: Option<&pencere_drive::shot::Fonts>,
+    ready: &str,
+) -> Result<Page, Error> {
+    let program = InProcess::new(options(session, &Arc::new(Mutex::new(None))));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64());
+    let mut opening = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(size.0, size.1)
+        .wall_clock(now, 0)
+        .limits(limits(
+            std::env::var("GHPEN_CALL_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok()),
+        ));
+    if let Some(fonts) = fonts {
+        opening = opening.measure(fonts.clone()).scale(2.0);
+    }
+    let mut page = opening.peer(program).open()?;
+    page.wait_for(WITHIN, |page| page.says(ready))?;
+    page.advance(0.3)?;
+    Ok(page)
+}
+
+/// The page over the lists of the fixtures, at `size`.
+pub(crate) fn open_lists(size: (f32, f32)) -> (Arc<Canned>, Arc<Session>, Page) {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_over(&gh, true, &Panes::new());
+    let page = open(&session, size, None, "Needs you").expect("the page opens");
+    (gh, session, page)
+}
+
+/// The words of the page, one string.
+pub(crate) fn said(page: &Page) -> String {
+    page.words().join("|")
+}
+
+/// What the line the cursor is on says to a screen reader, or an empty string.
+pub(crate) fn cursor(page: &Page) -> String {
+    // (A tab of the head is selected too: it is the list shown, not the line the cursor is on.)
+    page.outline()
+        .accessible
+        .iter()
+        .find(|node| node.state.selected && node.role != pencere_view::AccessibleRole::Tab)
+        .map(|node| node.words.clone())
+        .unwrap_or_default()
+}
+
+/// Waits until the cursor is on a line that says `words`.
+pub(crate) fn cursor_on(page: &mut Page, words: &str) {
+    page.wait_for(WITHIN, |page| cursor(page).contains(words))
+        .unwrap_or_else(|why| {
+            panic!(
+                "the cursor is on {words:?}: {why:?}; it is on {:?}; the page says {}",
+                cursor(page),
+                said(page)
+            )
+        });
+}
+
+/// Whether the control `name` is on the page and can be pressed.
+pub(crate) fn pressable(page: &Page, name: &str) -> bool {
+    let id = pencere_view::Id::named(name);
+    page.outline()
+        .accessible
+        .iter()
+        .any(|node| node.id == Some(id) && !node.state.disabled)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn my_pull_requests_come_in_groups_by_what_they_need() {
+    let (_gh, _session, page) = open_lists(WIDE);
+    for words in [
+        "Needs you",
+        "Ready to merge",
+        "In review",
+        "Draft",
+        "Merged",
+        "Closed",
+        "#231",
+        "Add per-key rate limits to the public API",
+        "Changes",
+        "Conflicts",
+        "Approved",
+        "Waiting",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    // The merged and the closed are folded: their rows are not on the page.
+    assert!(!page.says("Bump the HTTP client"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_row_says_what_its_checks_and_its_review_say_in_words_for_a_screen_reader() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    cursor_on(&mut page, "#231");
+    let words = cursor(&page);
+    assert!(words.contains("1 check failing"), "{words}");
+    assert!(words.contains("Changes"), "{words}");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_arrow_keys_and_the_letters_move_the_cursor() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    cursor_on(&mut page, "#231");
+    page.press("down").expect("down");
+    cursor_on(&mut page, "#96");
+    page.press("j").expect("j");
+    cursor_on(&mut page, "#226");
+    page.press("k").expect("k");
+    cursor_on(&mut page, "#96");
+    page.press("home").expect("home");
+    cursor_on(&mut page, "Needs you");
+    page.press("end").expect("end");
+    cursor_on(&mut page, "Closed");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn left_folds_the_cursors_group_and_right_opens_it_and_enter_turns_a_head_over() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("left").expect("left");
+    page.wait_for(WITHIN, |page| !page.says("#231"))
+        .expect("the group is folded");
+    cursor_on(&mut page, "Needs you");
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| page.says("#231"))
+        .expect("the group is open");
+    page.press("home").expect("home");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| !page.says("#231"))
+        .expect("enter folds the head it is on");
+    // A group that begins folded opens with Enter on its head.
+    page.press("end").expect("end");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Duplicate of the rate limit work"))
+        .expect("the closed ones are there");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_filter_narrows_the_list_and_escape_takes_it_off() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("/").expect("slash");
+    page.type_text("redis").expect("the filter is typed");
+    page.wait_for(WITHIN, |page| page.says("1 of 25") && !page.says("#231"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    assert!(page.says("#233"), "{}", said(&page));
+    cursor_on(&mut page, "#233");
+    // The first escape clears the field, which keeps the keyboard.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("#231") && !page.says("1 of 25"))
+        .expect("the filter is gone");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_filter_that_lets_nothing_through_says_so() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("/").expect("slash");
+    page.type_text("zzzz").expect("the filter is typed");
+    page.wait_for(WITHIN, |page| {
+        page.says("Nothing in My pull requests matches")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_digits_go_to_the_lists_and_g_opens_the_card_of_them() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("2").expect("2");
+    page.wait_for(WITHIN, |page| page.says("Waiting for you"))
+        .unwrap_or_else(|why| panic!("the reviews: {why:?}: {}", said(&page)));
+    assert!(page.says("Stream the audit log export"), "{}", said(&page));
+    // The reviews say whose each is, in the place of the word.
+    assert!(page.says("deniz"), "{}", said(&page));
+    page.press("3").expect("3");
+    page.wait_for(WITHIN, |page| page.says("Unread"))
+        .unwrap_or_else(|why| panic!("the inbox: {why:?}: {}", said(&page)));
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| {
+        page.says("Rate limit headers are missing on 304")
+    })
+    .unwrap_or_else(|why| panic!("my issues: {why:?}: {}", said(&page)));
+    page.press("g").expect("g");
+    page.wait_for(WITHIN, |page| page.says("Opened by you"))
+        .unwrap_or_else(|why| panic!("the card of lists: {why:?}: {}", said(&page)));
+    page.type_text("1").expect("1");
+    page.wait_for(WITHIN, |page| page.says("Needs you"))
+        .unwrap_or_else(|why| panic!("my pull requests again: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn refresh_asks_github_again_by_the_key() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    let before = gh.times("MyPulls");
+    page.press("cmd+r").expect("refresh");
+    page.wait_for(WITHIN, |_| gh.times("MyPulls") > before)
+        .unwrap_or_else(|why| panic!("GitHub was asked again: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_without_gh_says_how_to_get_it() {
+    let gh = Canned::new(Mode::Missing);
+    let session = session_over(&gh, true, &Panes::new());
+    let page = open(&session, WIDE, None, "Install GitHub CLI").expect("the page opens");
+    assert!(page.says("Open cli.github.com"), "{}", said(&page));
+    assert!(page.says("Check again"), "{}", said(&page));
+    assert!(!page.says("Needs you"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_with_no_account_says_how_to_sign_in_and_signs_in_in_a_pane() {
+    let gh = Canned::new(Mode::SignedOut);
+    let panes = Panes::new();
+    let session = session_over(&gh, true, &panes);
+    let mut page = open(&session, WIDE, None, "Sign in to GitHub").expect("the page opens");
+    assert!(page.says("gh auth login"), "{}", said(&page));
+    assert!(pressable(&page, "sign-in"), "{}", said(&page));
+    page.click("sign-in").expect("sign in is pressed");
+    page.wait_for(WITHIN, |_| {
+        !panes
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    })
+    .unwrap_or_else(|why| panic!("a pane is made: {why:?}: {}", said(&page)));
+    let runs = panes.runs.lock().unwrap_or_else(PoisonError::into_inner);
+    let (program, args) = &runs[0];
+    assert_eq!(program, "bateri");
+    assert!(args.iter().any(|arg| arg == "auth"), "{args:?}");
+    assert!(args.iter().any(|arg| arg == "login"), "{args:?}");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn outside_bateri_signing_in_in_a_pane_is_dim_and_says_why() {
+    let gh = Canned::new(Mode::SignedOut);
+    let session = session_over(&gh, false, &Panes::new());
+    let page = open(&session, WIDE, None, "Sign in to GitHub").expect("the page opens");
+    assert!(!pressable(&page, "sign-in"), "{}", said(&page));
+    assert!(pressable(&page, "again"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_list_github_could_not_give_says_so_and_tries_again() {
+    let gh = Canned::new(Mode::Failing);
+    let session = session_over(&gh, true, &Panes::new());
+    let mut page = open(&session, WIDE, None, "GitHub did not answer").expect("the page opens");
+    assert!(page.says("HTTP 502"), "{}", said(&page));
+    gh.set_mode(Mode::Fine);
+    page.click("retry").expect("try again is pressed");
+    page.wait_for(WITHIN, |page| page.says("Needs you"))
+        .unwrap_or_else(|why| panic!("the list: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn where_github_asks_to_wait_the_page_says_until_when() {
+    let gh = Canned::new(Mode::RateLimited);
+    let session = session_over(&gh, true, &Panes::new());
+    let page = open(&session, WIDE, None, "GitHub asks to wait").expect("the page opens");
+    assert!(page.says("does not ask again"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_dates_leave_where_the_list_is_narrow_and_the_rows_stay() {
+    let (_gh, _session, page) = open_lists(PANE);
+    assert!(page.says("#231"), "{}", said(&page));
+    assert!(!page.says("Nov 9"), "{}", said(&page));
+    let (_gh, _session, page) = open_lists(WIDE);
+    assert!(page.says("Nov 9"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_wide_head_has_the_tabs_and_the_middle_one_has_the_button_of_lists() {
+    let (_gh, _session, wide) = open_lists((1400.0, 800.0));
+    assert!(pressable(&wide, "tab:reviews"), "{}", said(&wide));
+    assert!(!pressable(&wide, "lists"), "{}", said(&wide));
+    let (_gh, _session, mid) = open_lists(MID);
+    assert!(pressable(&mid, "lists"), "{}", said(&mid));
+    assert!(!pressable(&mid, "tab:reviews"), "{}", said(&mid));
+    // Refresh is a button of no width: its key is on the line of keys.
+    assert!(!pressable(&mid, "refresh"), "{}", said(&mid));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn gh_is_asked_only_to_read_and_never_for_a_key() {
+    let (gh, _session, _page) = open_lists(WIDE);
+    let runs = gh.runs();
+    assert!(runs.len() >= 4, "{runs:?}");
+    for run in runs {
+        assert!(
+            run == "--version"
+                || run == "api graphql --input -"
+                || run.starts_with("api notifications")
+                || run.starts_with("api rate_limit"),
+            "an argument list that is not a read: {run}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_check_that_ended_is_seen_where_the_list_is_asked_again() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    page.press("j").expect("j");
+    for _ in 0..5 {
+        page.press("j").expect("j");
+    }
+    // #88's checks are running: the cursor's words say so.
+    page.wait_for(WITHIN, |page| page.says("#88")).expect("#88");
+    gh.finish_checks();
+    page.press("cmd+r").expect("refresh");
+    page.wait_for(WITHIN, |page| {
+        page.outline()
+            .accessible
+            .iter()
+            .any(|node| node.words.contains("#88") && node.words.contains("checks passed"))
+    })
+    .unwrap_or_else(|why| panic!("#88 passed: {why:?}: {}", said(&page)));
+}
