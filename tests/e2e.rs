@@ -166,6 +166,49 @@ fn the_view_call_takes_a_list_a_filter_and_the_groups_folded_and_refuses_the_res
 }
 
 #[test]
+fn the_stand_in_gh_answers_what_the_panel_asks_so_that_the_demo_opens_a_pull_request() {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .call("pull", json!({ "repo": "acme/api", "number": 231 }))
+            .call("issue", json!({ "repo": "acme/api", "number": 224 }))
+            .call("discussion", json!({ "repo": "acme/api", "number": 212 }))
+            .call("pull", json!({ "repo": "acme/api", "number": 99999 })),
+    );
+    assert_eq!(
+        heard[0].result()["title"],
+        "Add per-key rate limits to the public API",
+        "{:?}",
+        heard[0]
+    );
+    assert!(
+        heard[0].result()["merge"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Blocked")
+    );
+    assert_eq!(heard[1].result()["number"], 224, "{:?}", heard[1]);
+    assert!(
+        !heard[1].result()["subIssues"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty()
+    );
+    assert_eq!(
+        heard[2].result()["title"],
+        "Should a 429 count against the plan quota?",
+        "{:?}",
+        heard[2]
+    );
+    assert_eq!(heard[2].result()["category"], "Q&A");
+    assert_eq!(
+        heard[2].result()["conversation"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(heard[3].failed("unavailable"), "{:?}", heard[3]);
+}
+
+#[test]
 fn the_diff_call_reads_one_file_of_the_list_of_files_and_the_path_is_never_an_argument() {
     let home = Home::new();
     let heard = home.ask(
@@ -237,6 +280,137 @@ fn the_diff_call_reads_one_file_of_the_list_of_files_and_the_path_is_never_an_ar
             "{words}"
         );
     }
+}
+
+#[test]
+fn the_three_writes_are_made_once_each_and_nothing_else_is_written() {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .call("mark_read", json!({ "thread": "9001" }))
+            .call(
+                "comment",
+                json!({ "id": "PR_kwDOABCD1234", "body": "Looks right." }),
+            )
+            .call(
+                "review",
+                json!({ "id": "PR_kwDOABCD1234", "verdict": "approve", "body": "" }),
+            )
+            .call(
+                "review",
+                json!({ "id": "PR_kwDOABCD1234", "verdict": "changes", "body": "Please look at the flush." }),
+            )
+            // What is refused before gh is run: a verdict that is not one of three (a dismissal), words
+            // where they are needed, a thread or an id that is not what GitHub makes, an extra field.
+            .call(
+                "review",
+                json!({ "id": "PR_kwDOABCD1234", "verdict": "dismiss", "body": "x" }),
+            )
+            .call(
+                "review",
+                json!({ "id": "PR_kwDOABCD1234", "verdict": "changes", "body": " " }),
+            )
+            .call("comment", json!({ "id": "PR_kwDOABCD1234", "body": "" }))
+            .call("comment", json!({ "id": "a; rm -rf /", "body": "x" }))
+            .call("mark_read", json!({ "thread": "../1" }))
+            .call("mark_read", json!({ "thread": "1", "all": true })),
+    );
+    for done in &heard[..4] {
+        assert_eq!(done.result()["ok"], true, "{done:?}");
+    }
+    assert!(heard[4].failed("bad-params"), "{:?}", heard[4]);
+    assert!(heard[5].failed("bad-params"), "{:?}", heard[5]);
+    assert!(heard[6].failed("bad-params"), "{:?}", heard[6]);
+    assert!(heard[7].failed("bad-params"), "{:?}", heard[7]);
+    assert!(heard[8].failed("bad-params"), "{:?}", heard[8]);
+    assert!(heard[9].failed("bad-params"), "{:?}", heard[9]);
+    // What gh was run with: the four writes, once each, and nothing for the refused ones.
+    let calls = home.calls();
+    let words: Vec<String> = calls.iter().map(|call| call.argv.join(" ")).collect();
+    assert_eq!(
+        words
+            .iter()
+            .filter(|each| each.contains("--method PATCH notifications/threads/9001"))
+            .count(),
+        1,
+        "{words:?}"
+    );
+    let operations: Vec<String> = calls.iter().map(common::Call::operation).collect();
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|each| *each == "AddComment")
+            .count(),
+        1
+    );
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|each| *each == "AddReview")
+            .count(),
+        2
+    );
+    for call in &calls {
+        let line = call.argv.join(" ");
+        if line.contains("--method") {
+            assert_eq!(line, "api --method PATCH notifications/threads/9001");
+        }
+        // The words of the person are on stdin, in a variable of one line; never an argument.
+        assert!(
+            !line.contains("Looks right") && !line.contains("flush"),
+            "{line}"
+        );
+        assert!(!call.stdin.contains("DISMISS"), "{}", call.stdin);
+        assert!(!call.stdin.contains('\n'));
+    }
+    let reviews: Vec<&common::Call> = calls
+        .iter()
+        .filter(|call| call.operation() == "AddReview")
+        .collect();
+    assert!(
+        reviews[0].stdin.contains("\"event\":\"APPROVE\""),
+        "{}",
+        reviews[0].stdin
+    );
+    assert!(
+        reviews[0].stdin.contains("\"body\":null"),
+        "{}",
+        reviews[0].stdin
+    );
+    assert!(reviews[1].stdin.contains("\"event\":\"REQUEST_CHANGES\""));
+}
+
+#[test]
+fn a_write_whose_answer_is_lost_is_said_so_and_is_not_sent_again_and_a_refusal_is_a_no() {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .env("STANDIN_WRITE", "lost")
+            .call(
+                "comment",
+                json!({ "id": "PR_kwDOABCD1234", "body": "Once." }),
+            )
+            .call("mark_read", json!({ "thread": "9001" })),
+    );
+    assert!(heard[0].failed("may-have-been-sent"), "{:?}", heard[0]);
+    assert!(heard[1].failed("may-have-been-sent"), "{:?}", heard[1]);
+    let sent = home
+        .calls()
+        .iter()
+        .filter(|call| call.operation() == "AddComment" || call.argv.contains(&"PATCH".to_owned()))
+        .count();
+    assert_eq!(sent, 2, "one run for each, no second");
+    let home = Home::new();
+    let heard = home.ask(&Script::new().env("STANDIN_WRITE", "refuse").call(
+        "review",
+        json!({ "id": "PR_kwDOABCD1234", "verdict": "approve", "body": "" }),
+    ));
+    assert!(heard[0].failed("unavailable"), "{:?}", heard[0]);
+    assert!(
+        heard[0]
+            .message()
+            .contains("Can not approve your own pull request")
+    );
 }
 
 #[test]

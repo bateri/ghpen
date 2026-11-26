@@ -7,6 +7,7 @@ local commands = require("./commands")
 local head = require("./head")
 local list = require("./list")
 local panel = require("./panel")
+local review = require("./review")
 
 local b, u, S, act = kit.b, kit.u, kit.S, kit.act
 
@@ -106,17 +107,35 @@ function status.view()
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
 		return line({ start = start, finish = status.finish() })
 	end
+	if panel.is_open() and review.is_open() then
+		-- The review of the pull request is being written: Tab goes through its fields, and the arrows
+		-- choose what it says.
+		start[#start + 1] = { key = "field", words = keyed({ "tab" }, "next field"), priority = 8 }
+		start[#start + 1] = { key = "choose", words = keyed({ "left", "right" }, "choose"), priority = 7 }
+		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+		return line({ start = start, finish = status.finish() })
+	end
 	if panel.is_open() then
 		-- A pull request or an issue is open: where it has the pane the arrows read it and j and k go on
 		-- to the next; beside the list the arrows move the list, and Tab goes into the panel.
-		local what = panel.info().kind == "pull" and "pull request" or "issue"
+		local kind = panel.info().kind
+		local what = kind == "pull" and "pull request" or kind == "issue" and "issue" or kind == "discussion" and "discussion" or "notification"
 		if S.covered then
 			start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "scroll"), priority = 8 }
 			start[#start + 1] = { key = "next", words = keyed({ "j", "k" }, "next " .. what), priority = 7 }
 		else
 			start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+			if u:target() == nil then
+				start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
+			end
 			start[#start + 1] = { key = "into", words = keyed({ "tab" }, u:target() == nil and "into the " .. what or "next"), priority = 7 }
 			start[#start + 1] = { key = "read", words = keyed({ "space" }, "scroll"), priority = 6 }
+			if u:target() == nil and commands.enabled(commands.get("mark_read")) then
+				start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }
+			end
+			if u:target() == nil and commands.enabled(commands.get("lists")) then
+				start[#start + 1] = { key = "lists", words = hint({ "lists" }, "more lists"), priority = 5 }
+			end
 		end
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
 		return line({ start = start, finish = status.finish() })
@@ -125,8 +144,11 @@ function status.view()
 		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
 		start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
 	end
+	if commands.enabled(commands.get("mark_read")) then
+		start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }
+	end
 	if not typing and commands.enabled(commands.get("lists")) then
-		start[#start + 1] = { key = "lists", words = hint({ "lists" }, "lists"), priority = 5 }
+		start[#start + 1] = { key = "lists", words = hint({ "lists" }, S.width < kit.SIZE.beside and "lists" or "more lists"), priority = 5 }
 	end
 	if head.field.value ~= "" then
 		start[#start + 1] = { key = "clear", words = hint({ "back" }, "clear the filter"), priority = 5 }

@@ -122,6 +122,9 @@ local function spoken(item)
 	elseif pull.reason ~= nil and pull.reason ~= "" then
 		words = words .. ", " .. pull.reason
 	end
+	if pull.unread == true then
+		words = words .. ", unread"
+	end
 	return words
 end
 
@@ -149,7 +152,7 @@ function row.item(item, look, o)
 	))
 	local unread = pull.unread == true
 	el:child(b.text(pull.title):weight(unread and 700 or 400):grow(1):min_w(0):truncate())
-	if o.labelled and pull.kind == "issue" then
+	if o.labelled and pull.kind == "issue" and o.list ~= "inbox" then
 		for index, info in pull.labels or {} do
 			if index > 3 then
 				break
@@ -157,7 +160,13 @@ function row.item(item, look, o)
 			el:child(labels(info))
 		end
 	end
-	if pull.kind == "pr" then
+	if o.list == "inbox" then
+		-- (The Inbox says why each is there, whatever it is: its checks are for the pull request's panel.)
+		el:child(column(
+			SIZE.reason,
+			b.text(pull.reason or ""):text_size(SIZE.small):color(b.alpha("foreground", 0.8)):truncate()
+		))
+	elseif pull.kind == "pr" then
 		el:child(checks(pull))
 		if o.list == "reviews" then
 			el:child(column(SIZE.author, b.text(pull.author or ""):text_size(SIZE.small):color("dim"):truncate()))

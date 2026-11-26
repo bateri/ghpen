@@ -7,14 +7,18 @@ answers is `src/program/api/`; the page's own side is `src/view/parts/`.
 **Units.** Time is seconds since the epoch where it is a moment. Members are `camelCase`.
 
 **Errors.** A call that cannot be done answers with an error: `bad-params` (the params are not what
-the call takes: a member it does not know, a value out of range; the words say which), `not-found`
+the call takes: a member it does not know, a value out of range; the words say which), `may-have-been-sent`
+(a write was made and its answer never came: GitHub may or may not have it; the page says so and the
+person looks, nothing is sent again), `not-found`
 (no such call), `internal` (the program failed) and `unavailable` (a pane cannot be made from here:
 ghpen is not in a pane of bateri, or `bateri` is not in the `PATH`; the words say which). The words of
 an error are for the person and never hold a login: ghpen holds none.
 
 **GitHub.** Only `gh`, GitHub's own command, talks to GitHub, as the person is signed in to it. ghpen
-holds no key and never asks `gh` for one. Every question is a read; the program runs `gh` with no shell,
-its arguments a list, and a GraphQL body on its stdin. Nothing written to GitHub is in this file yet.
+holds no key and never asks `gh` for one. The program runs `gh` with no shell, its arguments a list, and a
+GraphQL body on its stdin. Every question is a read, but for three writes (`mark_read`, `comment` and
+`review`, below): they are the only things ghpen ever writes to GitHub, each is sent once and never
+again by itself, and a write whose answer was lost (`may-have-been-sent`) is not sent again either.
 
 ## Calls
 
@@ -92,6 +96,32 @@ One issue in full. Params and the first members as `pull`; then `state` (`open` 
 `labels` (`name`, `color`), `assignees`, `status` and `milestone` (left out where there are none), `body`,
 `bodyCut`, `conversation`, `subIssues` and `pulls` (the pull requests that close it): each `repo`, `number`,
 `title`, `state`. The last two are asked after the rest, and are empty where GitHub does not tell them.
+
+### `discussion`
+
+One discussion in full, read only. Params as `pull`. Result: `nodeId`, `id`, `repo`, `number`, `title`,
+`url`, `author`, `created`, `category`, `answered` (an answer was chosen), `body` and `bodyCut`,
+`conversation` (the comments under it, oldest first, at most 30: `author`, `at`, `body`, `cut`).
+
+### `mark_read`
+
+Marks one notification as read on GitHub (`PATCH notifications/threads/{id}`). Params: `thread` (the digits
+of the row's `thread`). Result: `{ ok: true }`. The program takes the notification as read at once, in
+the Inbox it holds, and tells the new list through the topic (the dot of the tab goes out with the last
+unread one). A thread that is not digits is `bad-params`; GitHub not taking it is `unavailable`.
+
+### `comment`
+
+Writes a comment on a pull request or an issue (`addComment`). Params: `id` (the `nodeId` that `pull` or
+`issue` told) and `body` (the person's words, at most 65536 characters, not empty). Result:
+`{ ok: true }`. The words go as a GraphQL variable and never as an argument of a command.
+
+### `review`
+
+Writes a review of a pull request (`addPullRequestReview`). Params: `id` (the `nodeId` that `pull` told),
+`verdict` (`comment`, `approve` or `changes`: no other, and never a dismissal) and `body` (an approval may
+have none; a comment or a request for changes needs words; at most 65536 characters). Result:
+`{ ok: true }`.
 
 ### `failure_log`
 

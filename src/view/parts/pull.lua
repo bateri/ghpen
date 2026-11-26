@@ -328,6 +328,10 @@ function pull.body(d, host)
 			box:child(section)
 		end
 	end
+	-- The field of the comment, at the end.
+	if host ~= nil and host.comment ~= nil then
+		box:child(host.comment())
+	end
 	return box
 end
 

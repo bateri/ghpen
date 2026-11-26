@@ -7,6 +7,7 @@
 //!   queries   the operations asked, by name
 //!   read      the answers read into the model
 //!   validate  what may stand in an argument
+//!   write     the three writes there are, and the only door they go out through
 
 pub mod detail;
 pub mod diff;
@@ -15,6 +16,7 @@ pub mod log;
 pub mod queries;
 pub mod read;
 pub mod validate;
+pub mod write;
 
 use std::io;
 use std::path::Path;
@@ -107,6 +109,12 @@ impl Client {
         max: Option<usize>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<crate::work::runner::Ran, Problem> {
+        // A read is a read: what looks like a write goes out through `write` or not at all.
+        if write::looks_like_write(args, stdin) {
+            return Err(Problem::Failed(
+                "a write was asked for as a read, and is not made".to_owned(),
+            ));
+        }
         let call = Call {
             args,
             stdin,

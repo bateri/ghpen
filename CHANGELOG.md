@@ -20,6 +20,15 @@
   copying give the code, not the marks or the numbers. `P` and `N` go to the file before and after,
   `Esc` back to the pull request, `Shift+O` opens the files on GitHub. A file GitHub does not diff, or one
   of more than 3000 lines, says so.
+- **The Inbox.** Each notification says why it is there; `U` marks it read and the cursor goes to the next
+  unread one. A pull request or an issue of the Inbox opens in the panel, a discussion opens to read, and a
+  release says what it is and opens on GitHub.
+- **Review a pull request.** `V` opens the review: Comment, Approve or Request changes (the arrows
+  choose), your words, and `⌘Enter` to send. Beside the button is the `gh pr review` command that does the
+  same. Your words stay for the pull request until GitHub has them.
+- **Comment.** `Shift+M` writes a comment at the end of a pull request or an issue; `⌘Enter` sends it.
+- **Nothing is sent twice.** ghpen writes three things to GitHub: a notification read, a comment and a
+  review. Each goes once; if the answer is lost it says so, keeps your words and does not send again.
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
   repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
   Esc goes back to the list you came from.

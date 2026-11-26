@@ -9,6 +9,7 @@ mod detail;
 mod lists;
 mod params;
 mod session;
+mod write;
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ enum Failure {
     BadParams(String),
     /// Nothing can be done from here: bateri is not there.
     Unavailable(String),
+    /// A write whose answer was lost: GitHub may have it. The page does not send it again.
+    Lost(String),
 }
 
 impl From<Failure> for ViewError {
@@ -33,6 +36,7 @@ impl From<Failure> for ViewError {
         match failure {
             Failure::BadParams(words) => Self::with_message("bad-params", words),
             Failure::Unavailable(words) => Self::with_message("unavailable", words),
+            Failure::Lost(words) => Self::with_message("may-have-been-sent", words),
         }
     }
 }
@@ -60,5 +64,6 @@ fn call<P: DeserializeOwned + 'static, T: Serialize + 'static>(
 pub fn serve(options: Options, session: &Arc<Session>) -> Options {
     let options = session::calls(options, session);
     let options = detail::calls(options, session);
+    let options = write::calls(options, session);
     lists::topic(options, session)
 }

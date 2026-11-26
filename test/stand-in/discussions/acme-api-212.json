@@ -1,0 +1,39 @@
+{
+ "data": {
+  "repository": {
+   "discussion": {
+    "id": "D_kwDOAcmeApi212",
+    "number": 212,
+    "title": "Should a 429 count against the plan quota?",
+    "url": "https://github.com/acme/api/discussions/212",
+    "body": "A client that is told to wait and waits has not used a request.\n\nShould the 429 itself count against the plan's quota? I would say no, but the usage page counts it today.",
+    "createdAt": "2026-11-09T09:00:00Z",
+    "category": {
+     "name": "Q&A"
+    },
+    "author": {
+     "login": "mert"
+    },
+    "answer": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "lena"
+       },
+       "createdAt": "2026-11-09T11:00:00Z",
+       "body": "No: it is a refusal, not a request. The usage page should leave it out."
+      },
+      {
+       "author": {
+        "login": "deniz"
+       },
+       "createdAt": "2026-11-10T08:30:00Z",
+       "body": "Agreed. I will change the count in 3.0 and say so in the migration guide."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

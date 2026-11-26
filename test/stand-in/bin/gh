@@ -14,6 +14,8 @@
 #                             STANDIN_AFTER seconds (8) have gone
 #   STANDIN_DELAY=<seconds>   each answer takes that long, as a real one does
 #   STANDIN_ISSUES=status     My issues have a status each
+#   STANDIN_WRITE=lost        a write goes out and its answer does not come back (the call times out)
+#   STANDIN_WRITE=refuse      GitHub does not take a write (it says why)
 #   STANDIN_REPO=<owner/name> what `gh repo view` says of the folder (acme/api); `none`: it is no repository
 here=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -96,6 +98,39 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 	MyIssues)
 		if [ "${STANDIN_ISSUES-}" = "status" ]; then cat "$here/my-issues-status.json"; else cat "$here/my-issues.json"; fi
 		;;
+	SearchPulls) cat "$here/search-pulls.json" ;;
+	SearchIssues) cat "$here/search-issues.json" ;;
+	PullDetail | IssueDetail | IssueLinks | DiscussionDetail)
+		# One pull request, issue or discussion, by the owner, name and number the query was given:
+		# pulls/acme-api-231.json (an issue's links: issues/acme-api-224.links.json).
+		owner=$(printf '%s' "$body" | sed -n 's/.*"owner":"\([^"]*\)".*/\1/p')
+		name=$(printf '%s' "$body" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+		number=$(printf '%s' "$body" | sed -n 's/.*"number":\([0-9]*\).*/\1/p')
+		case "$op" in
+		PullDetail) file="$here/pulls/$owner-$name-$number.json" ;;
+		IssueDetail) file="$here/issues/$owner-$name-$number.json" ;;
+		IssueLinks) file="$here/issues/$owner-$name-$number.links.json" ;;
+		DiscussionDetail) file="$here/discussions/$owner-$name-$number.json" ;;
+		esac
+		if [ -f "$file" ]; then
+			cat "$file"
+		else
+			echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}'
+		fi
+		;;
+	AddComment | AddReview)
+		case "${STANDIN_WRITE-}" in
+		lost)
+			echo 'gh: Post "https://api.github.com/graphql": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
+			exit 1
+			;;
+		refuse)
+			echo '{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Can not approve your own pull request"}]}'
+			exit 0
+			;;
+		esac
+		echo '{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}'
+		;;
 	*)
 		echo "stand-in gh: an operation it does not know: $op" >&2
 		exit 2
@@ -121,6 +156,20 @@ repo)
 	;;
 api)
 	case "${2-}" in
+	--method)
+		# The one write that is not GraphQL: a notification marked read (no content).
+		if [ "${3-}" = "PATCH" ]; then
+			case "${4-}" in
+			notifications/threads/[0-9]*)
+				if [ "${STANDIN_WRITE-}" = "lost" ]; then
+					echo 'gh: Patch "https://api.github.com/notifications/threads/1": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
+					exit 1
+				fi
+				exit 0
+				;;
+			esac
+		fi
+		;;
 	repos/*/pulls/*/files\?*)
 		# The files of a pull request, a hundred to a page: the first page has them all, the next none.
 		path="${2%%\?*}"

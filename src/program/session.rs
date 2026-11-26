@@ -13,8 +13,9 @@ use serde_json::json;
 use crate::github::exec::Gh;
 use crate::github::log;
 use crate::github::read::{self, Mine, Reviewing};
+use crate::github::write::{Failed, Write};
 use crate::github::{Client, Problem, queries};
-use crate::model::detail::{IssueDetail, PullDetail};
+use crate::model::detail::{DiscussionDetail, IssueDetail, PullDetail};
 use crate::model::diff::FileDiff;
 use crate::model::issue::Issue;
 use crate::model::note::Note;
@@ -97,6 +98,17 @@ pub struct Search {
     pub error: Option<String>,
     pub loading: bool,
     pub at_epoch: Option<u64>,
+}
+
+/// Why a write was not made, or whether it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    /// The words are not what the write takes.
+    Bad(String),
+    /// It was not made: the words.
+    Refused(String),
+    /// Nothing says whether GitHub has it: the words. The program does not send it again.
+    Lost(String),
 }
 
 /// Whether `gh` is there and signed in.
@@ -397,6 +409,16 @@ impl Session {
         self.noted(answer)
     }
 
+    /// The discussion `number` of `repo`.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn discussion(&self, repo: &str, number: u64) -> Result<DiscussionDetail, String> {
+        let answer = self.shared.client.discussion(repo, number, &|| false);
+        self.noted(answer)
+    }
+
     /// The change of `path` in the pull request `number` of `repo`.
     ///
     /// # Errors
@@ -405,6 +427,37 @@ impl Session {
     pub fn file_diff(&self, repo: &str, number: u64, path: &str) -> Result<FileDiff, String> {
         let answer = self.shared.client.file_diff(repo, number, path, &|| false);
         self.noted(answer)
+    }
+
+    /// Makes one of the three writes (`github/write.rs`). Once: where the answer is lost nothing is sent
+    /// again, and the words say so.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not made, or that it may have been.
+    pub fn write(&self, write: &Write<'_>) -> Result<(), WriteError> {
+        match self.shared.client.write(write) {
+            Ok(()) => {
+                if let Write::MarkRead { thread } = *write {
+                    // (The notification is read here at once: the list does not wait for GitHub to say
+                    // it again, and the dot goes out with the last unread one.)
+                    let mut state = self.state();
+                    if let Some(notes) = state.inbox.data.as_mut() {
+                        for note in notes.iter_mut().filter(|note| note.id == thread) {
+                            note.unread = false;
+                        }
+                    }
+                    state.generation += 1;
+                }
+                self.shared.changed.notify_all();
+                Ok(())
+            }
+            Err(Failed::Bad(words)) => Err(WriteError::Bad(words)),
+            Err(Failed::Lost(words)) => Err(WriteError::Lost(words)),
+            Err(Failed::Refused(problem)) => Err(WriteError::Refused(
+                self.noted::<()>(Err(problem)).err().unwrap_or_default(),
+            )),
+        }
     }
 
     /// The part of the log of the job `job` of `repo` that says what went wrong.

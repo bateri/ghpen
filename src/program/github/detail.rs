@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 
 use super::{Client, Problem, validate};
 use crate::model::detail::{
-    BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, ENTRIES_MOST, Entry, FILES_MOST,
-    FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related, ReviewDetail, cut,
-    merge_line,
+    BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, DiscussionDetail, ENTRIES_MOST,
+    Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related,
+    ReviewDetail, cut, merge_line,
 };
 
 const PULL: &str = "query PullDetail($owner: String!, $name: String!, $number: Int!) { \
@@ -29,6 +29,11 @@ const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number:
 repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
 author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
 milestone { title } status { name } \
+comments(first: 30) { nodes { author { login } createdAt body } } } } }";
+
+const DISCUSSION: &str = "query DiscussionDetail($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { discussion(number: $number) { id number title url body createdAt \
+category { name } author { login } answer { id } \
 comments(first: 30) { nodes { author { login } createdAt body } } } } }";
 
 const LINKS: &str = "query IssueLinks($owner: String!, $name: String!, $number: Int!) { \
@@ -369,6 +374,53 @@ pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
     })
 }
 
+/// A discussion, read from the `data` of `DiscussionDetail`.
+///
+/// # Errors
+///
+/// GitHub has no such discussion, or told it in a form this pen does not read.
+pub fn read_discussion(data: &Value, repo: &str) -> Result<DiscussionDetail, Problem> {
+    let Some(discussion) = data
+        .get("repository")
+        .and_then(|repository| repository.get("discussion"))
+        .filter(|discussion| !discussion.is_null())
+    else {
+        return Err(Problem::Failed("GitHub has no such discussion".to_owned()));
+    };
+    let number = discussion
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Problem::Failed("GitHub told a discussion with no number".to_owned()))?;
+    let (body, body_cut) = cut(text(discussion, "body"), BODY_MOST);
+    Ok(DiscussionDetail {
+        node_id: text(discussion, "id").to_owned(),
+        id: format!("{repo}#{number}"),
+        repo: repo.to_owned(),
+        number,
+        title: text(discussion, "title").to_owned(),
+        url: text(discussion, "url").to_owned(),
+        author: login(discussion),
+        created: text(discussion, "createdAt").to_owned(),
+        category: discussion
+            .get("category")
+            .and_then(|category| category.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        answered: discussion
+            .get("answer")
+            .is_some_and(|answer| !answer.is_null()),
+        body,
+        body_cut,
+        conversation: entries(
+            nodes(discussion, "comments")
+                .map(|node| entry("comment", node))
+                .collect(),
+            Vec::new(),
+        ),
+    })
+}
+
 fn related(node: &Value, repo: &str) -> Option<Related> {
     let number = node.get("number")?.as_u64()?;
     let home = node
@@ -427,6 +479,29 @@ impl Client {
             stopped,
         )?;
         read_pull(&data, repo)
+    }
+
+    /// The discussion `number` of `repo` in full.
+    ///
+    /// # Errors
+    ///
+    /// The arguments are not what GitHub's names are, or why GitHub did not say.
+    pub fn discussion(
+        &self,
+        repo: &str,
+        number: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<DiscussionDetail, Problem> {
+        let Some((owner, name)) = validate::repo(repo) else {
+            return Err(Problem::Failed("that is not a repository".to_owned()));
+        };
+        let data = self.graphql(
+            "DiscussionDetail",
+            DISCUSSION,
+            &json!({ "owner": owner, "name": name, "number": number }),
+            stopped,
+        )?;
+        read_discussion(&data, repo)
     }
 
     /// The issue `number` of `repo` in full.

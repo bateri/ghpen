@@ -7,6 +7,8 @@
 local kit = require("../lib/kit")
 local commands = require("./commands")
 local diff = require("./diff")
+local review = require("./review")
+local comment = require("./comment")
 local icons = require("./icons")
 local issue = require("./issue")
 local list = require("./list")
@@ -80,16 +82,26 @@ function panel.detail()
 	return entry ~= nil and entry.detail or nil
 end
 
-local KINDS = { pr = "pull", issue = "issue" }
+-- What the panel tells of: a pull request, an issue, a discussion (read only) and, of what the Inbox has
+-- besides (a release, a check suite), the title and the way to GitHub (`note`).
+local KINDS = { pr = "pull", issue = "issue", discussion = "discussion", release = "note", other = "note" }
 
--- Whether a row of the list is a pull request or an issue: the panel tells of those.
+-- Whether a row of the list is something the panel tells of.
 function panel.openable(row)
-	return row ~= nil and KINDS[row.kind] ~= nil and row.number ~= nil
+	if row == nil or KINDS[row.kind] == nil then
+		return false
+	end
+	return KINDS[row.kind] == "note" or row.number ~= nil
 end
 
 local function ask(info)
 	local number = (P.asks[info.id] or 0) + 1
 	P.asks[info.id] = number
+	if info.kind == "note" then
+		-- (Nothing of it is asked: a release or a check suite is its title and its place on GitHub.)
+		P.kept[info.id] = { status = "ready", detail = { note = true, title = info.title, reason = info.reason } }
+		return
+	end
 	local entry = P.kept[info.id]
 	if entry == nil then
 		entry = { status = "loading" }
@@ -129,11 +141,16 @@ function panel.show(row)
 		url = row.url,
 		title = row.title,
 		state = row.state,
+		reason = row.reason,
 	}
 	P.moves = list.moves()
 	P.want = nil
 	if changed then
 		kit.scroll_to(SCROLL, 0)
+		-- (The review that was being written is of the one that was open: its words are kept.)
+		if review.is_open() then
+			review.close()
+		end
 	end
 	ask(P.open)
 	return true
@@ -142,6 +159,10 @@ end
 function panel.close()
 	P.open = nil
 	P.want = nil
+	-- (The review that was being written is of what was open: its words are kept.)
+	if review.is_open() then
+		review.close()
+	end
 end
 
 -- Asks again for what is open (the lists were asked for again).
@@ -150,6 +171,7 @@ function panel.refresh()
 		ask(P.open)
 	end
 end
+act.panel_refresh = panel.refresh
 
 -- Before each render: the panel follows the cursor once it rests on another line, and asks again when
 -- the list has come anew.
@@ -230,6 +252,16 @@ function panel.to_conversation()
 	return true
 end
 
+-- Takes the box to the field of the comment, at its end.
+function panel.to_comment()
+	local at, box = b.layout.bounds("panel-comment"), b.layout.bounds(SCROLL)
+	if at == nil or box == nil then
+		return false
+	end
+	kit.scroll_to(SCROLL, math.max((kit.offset(SCROLL) or 0) + at.y - box.y - 12, 0), true)
+	return true
+end
+
 -- A key the panel takes while the list has the keyboard: the space bar reads on. Where the panel has the
 -- pane (`covered`) the arrows and the page keys are its too. A reply, or nil.
 function panel.key(event, covered)
@@ -271,6 +303,10 @@ end
 -- What the pull request part of the panel asks of the panel.
 local host = {
 	files_open = true,
+	-- The field of the comment, at the end of the conversation.
+	comment = function()
+		return comment.view(P.open)
+	end,
 	label = function(id)
 		return commands.label(id)
 	end,
@@ -349,18 +385,21 @@ end
 -- where the page can do them), Open on GitHub and Close at the end.
 local function buttons(info, detail)
 	local row = b.div():row():items_center():gap(8):no_shrink()
-	if act.work_form ~= nil then
+	-- (Where Work on is not, its place is kept empty: Review stands where it will when it comes.)
+	if act.work_form ~= nil and info.kind ~= "note" and info.kind ~= "discussion" then
 		row:child(kit.button("panel-work", "Work on", {
 			primary = true,
 			suffix = commands.label("work"),
 			tip = "Start an agent on it, in a pane beside this one",
 		}))
+	elseif info.kind == "pull" then
+		row:child(b.div():w(SIZE.work_slot):no_shrink())
 	end
 	if info.kind == "pull" and act.review_form ~= nil then
 		local mine = detail ~= nil and detail.mine == true
 		row:child(kit.button("panel-review", "Review", {
 			suffix = commands.label("review"),
-			disabled = mine,
+			disabled = mine or detail == nil,
 			tip = mine and "You opened this pull request" or "Say what you think of it",
 		}))
 	end
@@ -377,9 +416,13 @@ local function top(info, entry, detail)
 	local box = b.div():col():no_shrink():pt(SIZE.head_top):px(SIZE.pad):pb(14)
 	box:child(buttons(info, detail))
 	local ref = b.div():row():items_center():gap(8):mt(14):no_shrink()
-	ref:child(b.text(info.repo .. " #" .. info.number):color("dim"):truncate():min_w(0))
+	ref:child(b.text(info.number ~= nil and (info.repo .. " #" .. info.number) or info.repo):color("dim"):truncate():min_w(0))
 	ref:child(b.spacer())
-	ref:child(words.pill(info.kind, detail ~= nil and detail.state or info.state))
+	if info.kind == "pull" or info.kind == "issue" then
+		ref:child(words.pill(info.kind, detail ~= nil and detail.state or info.state))
+	elseif info.kind == "discussion" and detail ~= nil then
+		ref:child(words.category(detail.category, detail.answered))
+	end
 	box:child(ref)
 	box:child(b.text(detail ~= nil and detail.title or info.title):text_size(16):weight(700):wrap():mt(6):no_shrink())
 	if detail ~= nil and info.kind == "pull" then
@@ -393,7 +436,7 @@ local function top(info, entry, detail)
 				:child(b.text(detail.head .. " \u{2192} " .. detail.base):color("dim"):truncate():min_w(0))
 		)
 		box:child(merge_line(detail))
-	elseif detail ~= nil then
+	elseif detail ~= nil and (info.kind == "issue" or info.kind == "discussion") then
 		box:child(
 			b.div()
 				:row()
@@ -404,7 +447,12 @@ local function top(info, entry, detail)
 				:child(b.text(detail.author):weight(700):no_shrink())
 				:child(b.text("opened it on " .. words.date(detail.created)):color("dim"):no_shrink())
 		)
-		box:child(issue.facts(detail))
+		if info.kind == "issue" then
+			box:child(issue.facts(detail))
+		end
+	elseif info.kind == "note" then
+		-- (Why it is in the Inbox, as the list says it.)
+		box:child(b.text(info.reason or ""):color("dim"):mt(6))
 	end
 	return box
 end
@@ -432,8 +480,12 @@ local function body(info, entry, detail)
 	end
 	if info.kind == "pull" then
 		return pull.body(detail, host)
+	elseif info.kind == "discussion" then
+		return issue.discussion(detail)
+	elseif info.kind == "note" then
+		return b.text("GitHub has the rest of it."):color("dim")
 	end
-	return issue.body(detail)
+	return issue.body(detail, host)
 end
 
 -- What stands beside the list, `width` points wide.
@@ -441,6 +493,10 @@ function panel.view(width)
 	local info = P.open
 	local entry = P.kept[info.id]
 	local detail = entry ~= nil and entry.detail or nil
+	-- The review of the pull request has the panel while its form is open.
+	if info.kind == "pull" and detail ~= nil and review.is_open() and review.id() == review.of(info) then
+		return b.div():row():w(width):no_shrink():min_h(0):child(review.view(info, detail))
+	end
 	local content = b.div():col():grow(1):min_w(0):min_h(0)
 	content:child(top(info, entry, detail))
 	content:child(b.div():h(1):bg(b.alpha("foreground", 0.18)):no_shrink())
@@ -486,6 +542,13 @@ function panel.press(id)
 		return act.work_form()
 	elseif id == "panel-review" and act.review_form ~= nil then
 		return act.review_form()
+	end
+	local sent = review.press(id, panel.detail())
+	if sent ~= nil then
+		return sent
+	end
+	if id == "comment-send" then
+		return comment.send(P.open, panel.detail())
 	end
 	local index = string.match(id, "^check:(%d+)$")
 	if index ~= nil then

@@ -113,9 +113,25 @@ local function comments(d)
 end
 
 -- The body of the panel of an issue, whose answer is `d`.
-function issue.body(d)
+function issue.body(d, host)
 	local box = b.div():col():gap(26):no_shrink()
 	for _, section in { links(d), description(d), comments(d) } do
+		if section ~= nil then
+			box:child(section)
+		end
+	end
+	-- The field of the comment, at the end.
+	if host ~= nil and host.comment ~= nil then
+		box:child(host.comment())
+	end
+	return box
+end
+
+-- The body of the panel of a discussion, whose answer is `d`: its words and the comments under them. It
+-- is read only (a comment on a discussion is another thing than a comment on an issue).
+function issue.discussion(d)
+	local box = b.div():col():gap(26):no_shrink()
+	for _, section in { description(d), comments(d) } do
 		if section ~= nil then
 			box:child(section)
 		end

@@ -9,6 +9,9 @@ local SIZE = {
 	-- The room around the rows and the head's own padding.
 	pad = 16,
 	head_top = 13,
+	-- The room Work on has at the start of the top row of a pull request, where it is not: Review stands
+	-- where it will stand when it comes.
+	work_slot = 104,
 	head_bottom = 9,
 	-- The height of a field and of a button, and of a smaller one.
 	control = 28,

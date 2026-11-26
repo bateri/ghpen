@@ -112,6 +112,26 @@ function act.refresh()
 	end)
 end
 
+-- Marks the notification of `row` as read on GitHub (the program tells GitHub once and does not send it
+-- again). The row goes to the read ones as the program says so, and the cursor goes to the next unread
+-- one (else the one before it).
+function act.mark_read(row)
+	if row == nil or row.thread == nil or row.unread ~= true then
+		return true
+	end
+	local onward = list.next_unread(row.id)
+	kit.call("mark_read", { thread = row.thread }, function(_, err)
+		if err then
+			kit.toast("It could not be marked as read: " .. (err.message or err.code), "warn")
+			return true
+		end
+		list.want(onward)
+		act.view({})
+		return true
+	end)
+	return true
+end
+
 -- Keeps how wide what stands beside the list was left; nothing is waited for.
 function act.panel_width(width)
 	kit.call("panel_width", { width = width })

@@ -59,11 +59,26 @@ pub(crate) enum Mode {
     RateLimited,
 }
 
+/// What a write of the test's `gh` does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writes {
+    /// It is made.
+    Made,
+    /// The call times out: nothing says whether GitHub has it.
+    Lost,
+    /// GitHub does not take it, and says why.
+    Refused,
+}
+
 /// `gh` as a test has it. What it was asked is kept: the arguments of each run, and for a GraphQL call
 /// the name of its operation.
 pub(crate) struct Canned {
     mode: Mutex<Mode>,
+    /// What a write does: it goes through, its answer is lost, or GitHub does not take it.
+    writes: Mutex<Writes>,
     asked: Mutex<Vec<(Vec<String>, String)>>,
+    /// The body of each GraphQL call, by the name of its operation.
+    bodies: Mutex<Vec<(String, String)>>,
     /// The checks that were running have ended.
     done: Mutex<bool>,
 }
@@ -72,9 +87,26 @@ impl Canned {
     pub(crate) fn new(mode: Mode) -> Arc<Self> {
         Arc::new(Self {
             mode: Mutex::new(mode),
+            writes: Mutex::new(Writes::Made),
             asked: Mutex::new(Vec::new()),
+            bodies: Mutex::new(Vec::new()),
             done: Mutex::new(false),
         })
+    }
+
+    pub(crate) fn set_writes(&self, writes: Writes) {
+        *self.writes.lock().unwrap_or_else(PoisonError::into_inner) = writes;
+    }
+
+    /// The bodies of the calls of the operation `name`, in order.
+    pub(crate) fn bodies(&self, name: &str) -> Vec<String> {
+        self.bodies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(operation, _)| operation == name)
+            .map(|(_, body)| body.clone())
+            .collect()
     }
 
     pub(crate) fn set_mode(&self, mode: Mode) {
@@ -144,6 +176,12 @@ impl Gh for Canned {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((call.args.to_vec(), operation.clone()));
+        if let Some(body) = call.stdin {
+            self.bodies
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((operation.clone(), body.to_owned()));
+        }
         let mode = *self.mode.lock().unwrap_or_else(PoisonError::into_inner);
         let args: Vec<&str> = call.args.iter().map(String::as_str).collect();
         if mode == Mode::Missing {
@@ -189,10 +227,26 @@ impl Gh for Canned {
                 "MyIssues" => MY_ISSUES,
                 "SearchPulls" => SEARCH_PULLS,
                 "SearchIssues" => SEARCH_ISSUES,
-                "PullDetail" | "IssueDetail" | "IssueLinks" => {
+                "AddComment" | "AddReview" => {
+                    return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
+                        Writes::Made => ran(
+                            true,
+                            r#"{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}"#,
+                            "",
+                        ),
+                        Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
+                        Writes::Refused => ran(
+                            true,
+                            r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Can not approve your own pull request"}]}"#,
+                            "",
+                        ),
+                    };
+                }
+                "PullDetail" | "IssueDetail" | "IssueLinks" | "DiscussionDetail" => {
                     let (folder, ending) = match operation.as_str() {
                         "PullDetail" => ("pulls", ""),
                         "IssueDetail" => ("issues", ""),
+                        "DiscussionDetail" => ("discussions", ""),
                         _ => ("issues", ".links"),
                     };
                     return match Self::item(call, folder, ending) {
@@ -240,6 +294,16 @@ impl Gh for Canned {
             return match std::fs::read_to_string(file) {
                 Ok(text) => ran(true, &text, ""),
                 Err(_) => ran(false, "", "gh: Not Found (HTTP 404)\n"),
+            };
+        }
+        if args.starts_with(&["api", "--method", "PATCH"])
+            && args
+                .get(3)
+                .is_some_and(|path| path.starts_with("notifications/threads/"))
+        {
+            return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
+                Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
+                Writes::Made | Writes::Refused => ran(true, "", ""),
             };
         }
         if args.starts_with(&["repo", "view"]) {
@@ -972,4 +1036,377 @@ fn a_file_github_does_not_diff_says_so_and_the_buttons_that_have_nowhere_to_go_a
     assert!(!pressable(&page, "diff-next"));
     assert!(pressable(&page, "diff-github"));
     assert!(page.editor("diff").is_none());
+}
+
+// --- The Inbox and what is written to GitHub -------------------------------------------------------
+
+/// What the row (or the other part) that says `words` says to a screen reader, or an empty string.
+fn said_of(page: &Page, words: &str) -> String {
+    page.outline()
+        .accessible
+        .iter()
+        .find(|node| node.words.contains(words))
+        .map(|node| node.words.clone())
+        .unwrap_or_default()
+}
+
+/// Whether the tab `title` has its dot lit (it says it is waiting to a screen reader).
+fn tab_waits(page: &Page, title: &str) -> bool {
+    page.outline().accessible.iter().any(|node| {
+        node.role == pencere_view::AccessibleRole::Tab && node.words == format!("{title}, waiting")
+    })
+}
+
+/// The name of the editor of the words written in `slot` (the first one it has had).
+fn compose_editor(slot: &str) -> String {
+    format!("compose-{slot}-0")
+}
+
+/// Whether the keyboard is in the editor `name`.
+fn typing_in(page: &Page, name: &str) -> bool {
+    page.focus() == pencere_drive::headless::Focus::Editor(pencere_view::Id::named(name))
+}
+
+/// The page on the Inbox, with the cursor on the row that says `on`.
+fn open_inbox(on: &str) -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_lists(WIDE);
+    page.press("3").expect("3");
+    page.wait_for(WITHIN, |page| page.says(on))
+        .unwrap_or_else(|why| panic!("the inbox: {why:?}: {}", said(&page)));
+    cursor_on(&mut page, on);
+    (gh, session, page)
+}
+
+/// How many times `gh` was told to mark a notification as read.
+fn marks(gh: &Canned) -> Vec<String> {
+    gh.runs()
+        .into_iter()
+        .filter(|run| run.starts_with("api --method PATCH notifications/threads/"))
+        .collect()
+}
+
+const AUDIT: &str = "Stream the audit log export";
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn u_marks_a_notification_read_once_and_the_cursor_goes_on_to_the_next_unread_one() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    assert!(said_of(&page, AUDIT).contains("unread"), "{}", said(&page));
+    assert!(page.says("mark read"), "{}", said(&page));
+    assert!(tab_waits(&page, "Inbox"), "the dot of the tab is lit");
+    page.press("u").expect("u");
+    cursor_on(&mut page, "Should a 429 count");
+    page.wait_for(WITHIN, |page| !said_of(page, AUDIT).contains("unread"))
+        .unwrap_or_else(|why| panic!("the row is read: {why:?}: {}", said(&page)));
+    assert_eq!(
+        marks(&gh),
+        ["api --method PATCH notifications/threads/1001"]
+    );
+    // The row is among the read ones now, and the dot of the tab is still lit for the three that wait.
+    assert!(
+        said_of(&page, "Unread, 3").contains("Unread"),
+        "{}",
+        said(&page)
+    );
+    assert!(tab_waits(&page, "Inbox"));
+    // A row that was read is not marked again: u is nothing there.
+    cursor_on(&mut page, "Should a 429 count");
+    for _ in 0..8 {
+        if cursor(&page).contains("Show the plan limit on the usage page") {
+            break;
+        }
+        page.press("j").expect("j");
+        page.advance(0.1).expect("a moment");
+    }
+    cursor_on(&mut page, "Show the plan limit on the usage page");
+    assert!(!page.says("mark read"), "{}", said(&page));
+    page.press("u").expect("u");
+    page.advance(0.4).expect("a moment");
+    assert_eq!(marks(&gh).len(), 1, "{:?}", gh.runs());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_dot_of_the_inbox_goes_out_with_the_last_unread_notification_and_the_cursor_stays_put() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    for _ in 0..4 {
+        page.press("u").expect("u");
+        page.wait_for(WITHIN, |_| {
+            gh.runs()
+                .iter()
+                .filter(|run| run.contains("--method PATCH"))
+                .count()
+                >= 1
+        })
+        .expect("a mark");
+        page.advance(0.5).expect("a moment");
+    }
+    page.wait_for(WITHIN, |page| !tab_waits(page, "Inbox"))
+        .unwrap_or_else(|why| panic!("the dot is out: {why:?}: {}", said(&page)));
+    assert_eq!(marks(&gh).len(), 4, "{:?}", marks(&gh));
+    // Nothing is left unread: no group of them, and u is nothing.
+    assert!(!page.says("mark read"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_notification_that_github_does_not_take_as_read_says_so_and_stays_unread() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    gh.set_writes(Writes::Lost);
+    page.press("u").expect("u");
+    page.wait_for(WITHIN, |page| page.says("could not be marked as read"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    assert!(said_of(&page, AUDIT).contains("unread"), "{}", said(&page));
+    // Nothing was sent again by itself.
+    page.advance(1.0).expect("a moment");
+    assert_eq!(marks(&gh).len(), 1, "{:?}", marks(&gh));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_rows_of_the_inbox_open_in_the_panel_a_discussion_to_read_and_a_release_to_look_at_on_github()
+{
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    page.press("j").expect("j");
+    cursor_on(&mut page, "Should a 429 count");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("No: it is a refusal"))
+        .unwrap_or_else(|why| panic!("the discussion: {why:?}: {}", said(&page)));
+    for words in [
+        "acme/api #212",
+        "Q&A",
+        "mert",
+        "DESCRIPTION",
+        "COMMENTS",
+        "lena",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    // A discussion is read here and not written: no field, no review.
+    assert!(!page.says("Leave a comment"), "{}", said(&page));
+    assert!(!pressable(&page, "comment-send"));
+    assert!(!pressable(&page, "panel-review"));
+    assert!(pressable(&page, "panel-github"));
+    assert_eq!(gh.times("DiscussionDetail"), 1);
+    // A release has no more than its name and its place.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("No: it is a refusal"))
+        .expect("the panel is closed");
+    cursor_on(&mut page, "Should a 429 count");
+    for _ in 0..5 {
+        page.press("j").expect("j");
+    }
+    cursor_on(&mut page, "v3.0.0-rc.1");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("GitHub has the rest of it"))
+        .unwrap_or_else(|why| panic!("the release: {why:?}: {}", said(&page)));
+    assert!(pressable(&page, "panel-github"));
+    assert!(!pressable(&page, "panel-review"));
+}
+
+/// The panel of the pull request `#235` of the Inbox, whose conversation is there.
+fn open_235() -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_inbox(AUDIT);
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Waiting for"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    (gh, session, page)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn v_opens_the_review_form_the_arrows_choose_what_it_says_and_the_words_are_sent_once() {
+    let (gh, _session, mut page) = open_235();
+    assert!(pressable(&page, "panel-review"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    for words in [
+        "Comment",
+        "Approve",
+        "Request changes",
+        "Same as: gh pr review 235 -R acme/api --comment",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    // A comment needs words; an approval does not; a request for changes does.
+    assert!(!pressable(&page, "review-send"), "{}", said(&page));
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| page.says("--approve"))
+        .unwrap_or_else(|why| panic!("approve: {why:?}: {}", said(&page)));
+    assert!(pressable(&page, "review-send"), "{}", said(&page));
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| page.says("--request-changes"))
+        .unwrap_or_else(|why| panic!("changes: {why:?}: {}", said(&page)));
+    assert!(!pressable(&page, "review-send"), "{}", said(&page));
+    // Tab goes to the words, where every key is the editor's.
+    let editor = compose_editor("review:acme/api#235");
+    page.press("tab").expect("tab");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the words: {why:?}: {}", said(&page)));
+    page.type_text("Please add a test for the reset window")
+        .expect("the words");
+    page.press("left").expect("left");
+    page.advance(0.3).expect("a moment");
+    assert!(page.says("--request-changes"), "{}", said(&page));
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .unwrap_or_else(|why| panic!("it can be sent: {why:?}: {}", said(&page)));
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddReview") == 1)
+        .unwrap_or_else(|why| panic!("one review: {why:?}: {}", said(&page)));
+    let sent: serde_json::Value =
+        serde_json::from_str(&gh.bodies("AddReview")[0]).expect("a JSON body");
+    assert_eq!(sent["variables"]["event"], "REQUEST_CHANGES");
+    assert_eq!(
+        sent["variables"]["body"],
+        "Please add a test for the reset window"
+    );
+    assert!(
+        sent["variables"]["pull"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    // The form is gone, the pull request stays and was read again, and the lists were asked again.
+    page.wait_for(WITHIN, |page| {
+        !page.says("Same as: gh pr review") && page.says("Waiting for")
+    })
+    .unwrap_or_else(|why| panic!("back on the pull request: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |_| gh.times("PullDetail") >= 2)
+        .expect("the pull request is read again");
+    assert!(gh.times("ReviewPulls") >= 2, "the lists are asked again");
+    // Never a dismissal, and never twice.
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("AddReview"), 1);
+    assert!(!gh.bodies("AddReview")[0].contains("DISMISS"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn escape_leaves_the_review_words_and_the_form_with_the_words_kept_for_the_pull_request() {
+    let (gh, _session, mut page) = open_235();
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("tab").expect("tab");
+    let editor = compose_editor("review:acme/api#235");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .expect("the words");
+    page.type_text("Kept for later").expect("the words");
+    // Escape gives the keyboard back; a second closes the form; the words stay for the pull request.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !typing_in(page, &editor))
+        .expect("the keyboard is back");
+    assert!(page.says("Review acme/api #235"), "{}", said(&page));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("Review acme/api #235"))
+        .expect("the form is closed");
+    assert!(page.says("Waiting for"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text(&editor).as_deref() == Some("Kept for later")
+    })
+    .unwrap_or_else(|why| panic!("the words are back: {why:?}: {}", said(&page)));
+    // Nothing was sent by all of that.
+    assert_eq!(gh.times("AddReview"), 0);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_approval_with_no_words_is_sent_with_none_and_never_as_a_dismissal() {
+    let (gh, _session, mut page) = open_235();
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("it can be sent");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddReview") == 1)
+        .unwrap_or_else(|why| panic!("one review: {why:?}: {}", said(&page)));
+    let sent: serde_json::Value =
+        serde_json::from_str(&gh.bodies("AddReview")[0]).expect("a JSON body");
+    assert_eq!(sent["variables"]["event"], "APPROVE");
+    assert!(sent["variables"]["body"].is_null(), "{sent}");
+    assert!(!gh.bodies("AddReview")[0].contains("DISMISS"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn shift_m_writes_a_comment_under_the_conversation_and_command_enter_sends_it_once() {
+    let (gh, _session, mut page) = open_235();
+    let editor = compose_editor("comment:acme/api#235");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there: {why:?}: {}", said(&page)));
+    assert!(!pressable(&page, "comment-send"), "{}", said(&page));
+    page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the field: {why:?}: {}", said(&page)));
+    // A letter of a command is a letter of the words here; the arrows move the caret.
+    page.type_text("Why j? Looks right").expect("the words");
+    page.press("up").expect("up");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(
+        page.editor_text(&editor).as_deref(),
+        Some("Why j? Looks right")
+    );
+    page.wait_for(WITHIN, |page| pressable(page, "comment-send"))
+        .unwrap_or_else(|why| panic!("Comment can be pressed: {why:?}: {}", said(&page)));
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddComment") == 1)
+        .unwrap_or_else(|why| panic!("one comment: {why:?}: {}", said(&page)));
+    let sent: serde_json::Value =
+        serde_json::from_str(&gh.bodies("AddComment")[0]).expect("a JSON body");
+    assert_eq!(sent["variables"]["body"], "Why j? Looks right");
+    // The pull request is read again; the field is another one with nothing in it; nothing is sent twice.
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#235-1")
+            .as_deref()
+            == Some("")
+    })
+    .unwrap_or_else(|why| panic!("the field is empty: {why:?}: {}", said(&page)));
+    assert!(gh.times("PullDetail") >= 2);
+    assert!(!pressable(&page, "comment-send"));
+    page.press("mod+enter").expect("command and enter");
+    page.advance(0.4).expect("a moment");
+    assert_eq!(gh.times("AddComment"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_whose_answer_was_lost_is_not_sent_again_and_says_to_look_at_the_pull_request() {
+    let (gh, _session, mut page) = open_235();
+    gh.set_writes(Writes::Lost);
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("an approval can be sent with no words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    // The pull request is read again so that the person can see; the form stays; nothing is sent again.
+    page.wait_for(WITHIN, |_| gh.times("PullDetail") >= 2)
+        .expect("the pull request is read again");
+    page.advance(1.5).expect("a moment");
+    assert_eq!(gh.times("AddReview"), 1);
+    assert!(page.says("Review acme/api #235"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_github_refuses_says_why_under_the_form_and_keeps_the_words() {
+    let (gh, _session, mut page) = open_235();
+    gh.set_writes(Writes::Refused);
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("right").expect("right");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| {
+        page.says("Can not approve your own pull request")
+    })
+    .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&page)));
+    assert!(page.says("Review acme/api #235"), "{}", said(&page));
+    assert_eq!(gh.times("AddReview"), 1);
 }

@@ -153,6 +153,61 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "more-card.png");
 
+    // The Inbox, a pull request of it beside the list.
+    let mut page = lists(BIG, &fonts)?;
+    page.press("3")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Stream the audit log export")
+    })?;
+    page.press("j")?;
+    page.press("j")?;
+    opened(&mut page, "DESCRIPTION")?;
+    save(&page, &fonts, Palette::Dark, "inbox.png");
+
+    // A discussion of it, to read, and a release.
+    let mut page = lists(BIG, &fonts)?;
+    page.press("3")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Stream the audit log export")
+    })?;
+    page.press("j")?;
+    opened(&mut page, "No: it is a refusal")?;
+    save(&page, &fonts, Palette::Dark, "discussion-panel.png");
+
+    // The review of a pull request: the words written, in a dark and a light terminal, in the band where
+    // the head has the button of lists, and the comment under a conversation.
+    for (size, name, palette) in [
+        (BIG, "review-form.png", Palette::Dark),
+        (BIG, "light-review-form.png", Palette::Light),
+        (MID, "mid-review-form.png", Palette::Dark),
+    ] {
+        let mut page = lists(size, &fonts)?;
+        page.press("2")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| {
+            page.says("Stream the audit log export")
+        })?;
+        opened(&mut page, "Waiting: review required")?;
+        page.press("v")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| {
+            page.says("Review acme/api #235")
+        })?;
+        page.press("right")?;
+        page.press("tab")?;
+        page.type_text("Read it twice. The flush on close covers the last rows.")?;
+        page.advance(0.5)?;
+        save(&page, &fonts, palette, name);
+    }
+    let mut page = lists(BIG, &fonts)?;
+    page.press("2")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Stream the audit log export")
+    })?;
+    opened(&mut page, "Waiting: review required")?;
+    page.press("shift+m")?;
+    page.type_text("Is the flush on close covered by a test?")?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "comment-field.png");
+
     // The two Connect screens.
     let page = without(Mode::Missing, BIG, &fonts, "Install GitHub CLI")?;
     save(&page, &fonts, Palette::Dark, "no-gh.png");

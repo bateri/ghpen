@@ -17,7 +17,7 @@ local HEAD = SIZE.row + SIZE.group_gap
 -- `tops` where each starts (and where the last ends), `at` the place of a key. `moves` counts the times
 -- the person put the cursor somewhere (a key, a press), not the times a new list moved it; `seen` is
 -- the list and the filter the lines were last made for.
-local L = { items = {}, tops = { 0 }, at = {}, cursor = nil, cursor_group = nil, moves = 0, seen = nil }
+local L = { items = {}, tops = { 0 }, at = {}, cursor = nil, cursor_group = nil, moves = 0, seen = nil, want = nil }
 list.state = L
 
 -- The room under the last line of the list (what `virtual` is told: `trail`).
@@ -93,8 +93,50 @@ function list.load(snapshot)
 			virtual.reveal(ID, index, #L.items, SIZE.row, 0, L.tops)
 		end
 	end
+	-- A row the page asked the cursor to go to (the next unread one, once one was read): where it is now.
+	if L.want ~= nil then
+		for index, item in items do
+			if item.kind == "row" and item.row.id == L.want then
+				L.cursor = item.key
+				virtual.reveal(ID, index, #L.items, SIZE.row, 0, L.tops)
+				break
+			end
+		end
+		L.want = nil
+	end
 	local found = L.items[L.at[L.cursor] or 0]
 	L.cursor_group = found and found.group.key or nil
+end
+
+-- The id of the next unread row after the one `id`, else the one before it, or nil.
+function list.next_unread(id)
+	local at = nil
+	for index, item in L.items do
+		if item.kind == "row" and item.row.id == id then
+			at = index
+		end
+	end
+	if at == nil then
+		return nil
+	end
+	for index = at + 1, #L.items do
+		local item = L.items[index]
+		if item.kind == "row" and item.row.unread == true then
+			return item.row.id
+		end
+	end
+	for index = at - 1, 1, -1 do
+		local item = L.items[index]
+		if item.kind == "row" and item.row.unread == true then
+			return item.row.id
+		end
+	end
+	return nil
+end
+
+-- The cursor goes to the row `id` when the list comes next.
+function list.want(id)
+	L.want = id
 end
 
 function list.count()

@@ -11,6 +11,25 @@ pub fn number(text: &str) -> Option<u64> {
         .flatten()
 }
 
+/// The id of a notification's thread: digits.
+#[must_use]
+pub fn thread(text: &str) -> Option<&str> {
+    (!text.is_empty() && text.len() <= 24 && text.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(text)
+}
+
+/// A node id of GitHub's GraphQL (`PR_kwDO...`, or an older one in base 64): letters, digits, `_`, `-`
+/// and `=`. It goes into a variable of a body, never an argument; the check is of what GitHub makes.
+#[must_use]
+pub fn node_id(text: &str) -> Option<&str> {
+    (!text.is_empty()
+        && text.len() <= 200
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'=')))
+    .then_some(text)
+}
+
 /// `(owner, name)` of `owner/name`, where both are what GitHub allows (letters, digits, `.`, `_`, `-`),
 /// neither is only dots and neither begins with a dash (an option is not made of it).
 #[must_use]
@@ -59,6 +78,26 @@ mod tests {
             "acme/api\n",
         ] {
             assert_eq!(repo(not), None, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn a_thread_is_digits() {
+        assert_eq!(thread("1234567890"), Some("1234567890"));
+        for not in ["", "12a", "12/3", "../1", " 1"] {
+            assert_eq!(thread(not), None, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_id_is_what_github_makes_its_ids_of() {
+        assert_eq!(node_id("PR_kwDOABCD1234"), Some("PR_kwDOABCD1234"));
+        assert_eq!(
+            node_id("MDExOlB1bGxSZXF1ZXN0MQ=="),
+            Some("MDExOlB1bGxSZXF1ZXN0MQ==")
+        );
+        for not in ["", "a b", "x;y", "a/b", "a\"b", "a\n"] {
+            assert_eq!(node_id(not), None, "{not:?}");
         }
     }
 }

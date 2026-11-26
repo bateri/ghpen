@@ -3,7 +3,9 @@
 -- the piece it is for.
 
 local kit = require("./lib/kit")
+local comment = require("./parts/comment")
 local commands = require("./parts/commands")
+local compose = require("./parts/compose")
 local data = require("./parts/data")
 local diff = require("./parts/diff")
 local head = require("./parts/head")
@@ -12,6 +14,7 @@ local list = require("./parts/list")
 local lists = require("./parts/lists")
 local palette = require("./parts/palette")
 local panel = require("./parts/panel")
+local review = require("./parts/review")
 local screens = require("./parts/screens")
 local status = require("./parts/status")
 local words = require("./parts/words")
@@ -26,15 +29,17 @@ local function modal()
 	return palette.is_open() or help.is_open() or lists.is_open()
 end
 
+-- (Where the words of a comment or a review are being written, no key of the list is the list's.)
 commands.when.list = function()
-	return S.screen == "list" and not modal()
+	return S.screen == "list" and not modal() and not compose.typing()
 end
 -- The head and the list are on the page: not where the pull request or the issue has the pane.
 local function listed()
 	return commands.when.list() and not S.covered
 end
 commands.when.helpable = function()
-	return (S.screen == "list" or S.screen == "diff") and not modal()
+	-- (A question mark is a letter of the words of a comment.)
+	return (S.screen == "list" or S.screen == "diff") and not modal() and not compose.typing()
 end
 commands.when.keyed = function()
 	return S.screen ~= "boot" and not modal()
@@ -53,11 +58,36 @@ commands.when.headed = function()
 	return listed()
 end
 commands.when.shown = function()
-	return listed()
+	-- (The arrows of the review form choose what it says.)
+	return listed() and not review.is_open()
 end
 -- What GitHub told of the pull request or the issue open, and the person is not writing.
 commands.when.detailed = function()
 	return commands.when.list() and panel.detail() ~= nil and not head.typing()
+end
+-- A pull request that was not opened by the person, whose review is not being written.
+commands.when.reviewable = function()
+	local info, detail = panel.info(), panel.detail()
+	return commands.when.detailed() and info.kind == "pull" and detail ~= nil and not detail.mine and not review.is_open()
+end
+commands.when.reviewing = function()
+	return S.screen == "list" and not modal() and review.is_open() and review.sendable()
+end
+commands.when.commentable = function()
+	local info, detail = panel.info(), panel.detail()
+	return commands.when.detailed()
+		and (info.kind == "pull" or info.kind == "issue")
+		and detail ~= nil
+		and not review.is_open()
+end
+commands.when.postable = function()
+	local info = panel.info()
+	return S.screen == "list"
+		and not modal()
+		and info ~= nil
+		and (info.kind == "pull" or info.kind == "issue")
+		and compose.typing(comment.slot(info))
+		and comment.sendable(info)
 end
 commands.when.logged = function()
 	return commands.when.detailed() and panel.log_url() ~= nil
@@ -80,8 +110,18 @@ commands.when.linkable = function()
 	local row = current_row()
 	return commands.when.list() and row ~= nil and row.url ~= nil and row.url ~= "" and not head.typing()
 end
+-- A notification that is unread, under the cursor of the Inbox.
+commands.when.unread = function()
+	local row = current_row()
+	return commands.when.list() and S.list == "inbox" and row ~= nil and row.unread == true and not head.typing()
+end
 commands.when.signed_out = function()
 	return S.screen == "signed_out" and not modal()
+end
+
+-- The review form of the pull request the panel has open (the panel's Review).
+act.review_form = function()
+	return review.open(panel.info(), panel.detail())
 end
 
 local cmds = lib.commands(commands.for_library())
@@ -135,6 +175,20 @@ local function command(id)
 		end
 		local row = current_row()
 		return row ~= nil and { link = row.url } or true
+	elseif id == "review" then
+		return act.review_form()
+	elseif id == "review_send" then
+		return review.send(panel.detail())
+	elseif id == "comment" then
+		local info = panel.info()
+		if info ~= nil then
+			panel.to_comment()
+			return comment.focus(info)
+		end
+	elseif id == "comment_send" then
+		return comment.send(panel.info(), panel.detail())
+	elseif id == "mark_read" then
+		return act.mark_read(current_row())
 	elseif id == "diff_previous" then
 		return diff.step(-1)
 	elseif id == "diff_next" then
@@ -457,6 +511,16 @@ local function key(event)
 	if S.screen ~= "list" or modal() then
 		return nil
 	end
+	-- The review form takes Esc, Tab and the arrows, and the list's keys are not its own.
+	if review.is_open() then
+		return review.key(event)
+	end
+	-- Where the words of a comment are being written, the editor's keys are its own: Esc gives the keyboard
+	-- back, Tab goes on to Comment, and none is the list's.
+	local info = panel.info()
+	if compose.typing() then
+		return compose.key(event, info ~= nil and comment.sendable(info) and "comment-send" or nil)
+	end
 	if u.holder ~= "page" then
 		-- In the field the arrows are the list's and the words stay in it.
 		if S.covered then
@@ -524,7 +588,21 @@ end
 
 local function handle(event)
 	local kind = event.type
+	-- What is written in a comment or a review is kept before the event can take the field from the page.
+	compose.keep()
+	-- The review form takes Tab before the library takes it to any control of the page.
+	if kind == "key" and S.screen == "list" and review.is_open() and not modal() then
+		local stepped = review.tab(event)
+		if stepped ~= nil then
+			return kit.take(stepped)
+		end
+	end
 	local reply, actions, taken = u:handle(event)
+	if kind == "editor_ready" then
+		reply = b.merge(reply, compose.ready(event))
+	elseif kind == "edit" then
+		reply = b.merge(reply, compose.edited(event))
+	end
 	for _, action in actions do
 		reply = b.merge(reply, on_action(action))
 	end

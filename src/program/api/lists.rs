@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::model::groups::{self, Group, Searchable};
 use crate::model::issue::Issue;
 use crate::model::names::short_names;
-use crate::model::note::Note;
+use crate::model::note::{Note, Subject};
 use crate::model::pull::{Checks, Pull, State as PullState};
 use crate::model::time::short_date;
 use crate::session::{Found, Link, List, Session, State};
@@ -121,6 +121,21 @@ fn issue_row(issue: &Issue, short: &HashMap<String, String>) -> RowMessage {
     }
 }
 
+/// Where a notification is on GitHub's site: the pull request, issue or discussion; a release's page
+/// is the repository's releases, and what is not one of those the repository.
+fn note_url(note: &Note) -> String {
+    let repo = &note.repo;
+    match (&note.subject, note.number) {
+        (Subject::Pull, Some(number)) => format!("https://github.com/{repo}/pull/{number}"),
+        (Subject::Issue, Some(number)) => format!("https://github.com/{repo}/issues/{number}"),
+        (Subject::Discussion, Some(number)) => {
+            format!("https://github.com/{repo}/discussions/{number}")
+        }
+        (Subject::Release, _) => format!("https://github.com/{repo}/releases"),
+        _ => format!("https://github.com/{repo}"),
+    }
+}
+
 fn note_row(note: &Note, short: &HashMap<String, String>) -> RowMessage {
     RowMessage {
         id: format!("thread:{}", note.id),
@@ -134,6 +149,7 @@ fn note_row(note: &Note, short: &HashMap<String, String>) -> RowMessage {
         title: note.title.clone(),
         state: "open",
         date: short_date(&note.updated_at),
+        url: note_url(note),
         reason: note.reason_words(),
         unread: note.unread,
         thread: Some(note.id.clone()),

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Failure, call};
 use crate::github::validate;
-use crate::model::detail::{IssueDetail, PullDetail};
+use crate::model::detail::{DiscussionDetail, IssueDetail, PullDetail};
 use crate::model::diff::FileDiff;
 use crate::session::Session;
 
@@ -61,6 +61,13 @@ struct Job {
 struct Excerpt {
     lines: Vec<String>,
     more: bool,
+}
+
+fn discussion(session: &Session, params: Which) -> Result<DiscussionDetail, Failure> {
+    which(&params)?;
+    session
+        .discussion(&params.repo, params.number)
+        .map_err(Failure::Unavailable)
 }
 
 fn failure_log(session: &Session, params: Job) -> Result<Excerpt, Failure> {
@@ -120,6 +127,7 @@ fn folder_repo(session: &Session, _: Nothing) -> Result<Folder, Failure> {
 pub fn calls(options: Options, session: &Arc<Session>) -> Options {
     let options = call(options, session, "pull", pull);
     let options = call(options, session, "issue", issue);
+    let options = call(options, session, "discussion", discussion);
     let options = call(options, session, "failure_log", failure_log);
     let options = call(options, session, "diff", diff);
     call(options, session, "folder_repo", folder_repo)

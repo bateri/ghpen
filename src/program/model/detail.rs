@@ -180,6 +180,29 @@ pub struct IssueDetail {
     pub pulls: Vec<Related>,
 }
 
+/// A discussion, which the panel tells read-only: its words and the comments under them.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionDetail {
+    pub node_id: String,
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub author: String,
+    /// When it was opened (GitHub's time).
+    pub created: String,
+    /// The category it is in (`Q&A`, `Ideas`).
+    pub category: String,
+    /// A comment was marked as the answer.
+    pub answered: bool,
+    pub body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub body_cut: bool,
+    pub conversation: Vec<Entry>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LabelRow {
     pub name: String,

@@ -65,6 +65,26 @@ function words.pill(kind, state)
 		:child(b.text(STATE_WORDS[state] or "Open"):weight(700):color(color):no_shrink())
 end
 
+-- The pill at the end of the line of a discussion: its category, and a tick where an answer was chosen.
+function words.category(name, answered)
+	local color = answered and "success" or "dim"
+	local pill = b.div()
+		:row()
+		:items_center()
+		:gap(6)
+		:h(26)
+		:px(10)
+		:no_shrink()
+		:rounded(13)
+		:border(1, b.alpha(color, 0.5))
+		:bg(b.alpha(color, 0.1))
+		:label(answered and (name .. ", answered") or name)
+	if answered then
+		pill:child(icons.tick("success"))
+	end
+	return pill:child(b.text(name ~= "" and name or "Discussion"):weight(700):color(color):no_shrink())
+end
+
 -- The documents kept, by name: a text read once is kept, and read again only where it changed.
 local docs = {}
 

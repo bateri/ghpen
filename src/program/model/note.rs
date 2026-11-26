@@ -63,6 +63,7 @@ impl Note {
             .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
             .map(|text| match text.as_str() {
                 "Ci activity" => "CI activity".to_owned(),
+                "Assign" => "Assigned".to_owned(),
                 _ => text,
             })
             .unwrap_or_default()
@@ -91,5 +92,7 @@ mod tests {
         assert_eq!(note.reason_words(), "CI activity");
         note.reason = "mention".to_owned();
         assert_eq!(note.reason_words(), "Mention");
+        note.reason = "assign".to_owned();
+        assert_eq!(note.reason_words(), "Assigned");
     }
 }
