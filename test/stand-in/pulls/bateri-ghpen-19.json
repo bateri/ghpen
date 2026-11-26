@@ -10,7 +10,7 @@
     "isDraft": false,
     "state": "OPEN",
     "mergeable": "MERGEABLE",
-    "mergeStateStatus": "CLEAN",
+    "mergeStateStatus": "BLOCKED",
     "reviewDecision": "REVIEW_REQUIRED",
     "headRefName": "mert/pr-19",
     "baseRefName": "main",

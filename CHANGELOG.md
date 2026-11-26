@@ -30,6 +30,10 @@
 - **Comment.** `Shift+M` writes a comment at the end of a pull request or an issue; `⌘Enter` sends it.
 - **Nothing is sent twice.** Each write to GitHub goes once; if the answer is lost it says so, keeps your
   words and does not send again.
+- **Close, merge and assign.** `X` closes the issue or the pull request open (an issue asks as completed or as
+  not planned; with a comment written it is Close with comment) and opens a closed one again; `M` merges
+  a pull request by the way you choose, onto the commit you looked at; `R` makes a draft ready for review;
+  `A` puts you on an issue or takes you off it. What GitHub would not do is dim and says why.
 - **Closed issues.** My issues keeps the issues closed in the last 14 days that were assigned to you in a
   folded Closed group, as My pull requests does for Merged and Closed.
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's

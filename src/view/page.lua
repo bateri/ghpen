@@ -9,6 +9,7 @@ local compose = require("./parts/compose")
 local data = require("./parts/data")
 local diff = require("./parts/diff")
 local feel = require("./parts/feel")
+local finish = require("./parts/finish")
 local head = require("./parts/head")
 local help = require("./parts/help")
 local list = require("./parts/list")
@@ -28,7 +29,7 @@ local b, u, S, SIZE, act, lib = kit.b, kit.u, kit.S, kit.SIZE, kit.act, kit.lib
 -- What a command can be done under: what the page shows, never where the keyboard is, but for the one
 -- whose key a field would take (`idle`).
 local function modal()
-	return palette.is_open() or help.is_open() or lists.is_open() or work.menu_open()
+	return palette.is_open() or help.is_open() or lists.is_open() or work.menu_open() or finish.dialog_open()
 end
 
 -- (Where the words of a comment or a review are being written, no key of the list is the list's.)
@@ -121,6 +122,34 @@ commands.when.postable = function()
 		and (info.kind == "pull" or info.kind == "issue")
 		and compose.typing(comment.slot(info))
 		and comment.sendable(info)
+end
+-- What is finished from the panel: the pull request or the issue open can be closed or opened again, the pull
+-- request merged or made ready for review, the person put on the issue or taken off it.
+commands.when.closable = function()
+	return commands.when.detailed()
+		and finish.can_close(panel.info(), panel.detail())
+		and not review.is_open()
+		and not work.is_open()
+end
+commands.when.mergeable = function()
+	return commands.when.detailed()
+		and finish.can(panel.info(), panel.detail(), "merge")
+		and not review.is_open()
+		and not work.is_open()
+end
+commands.when.readyable = function()
+	return commands.when.detailed()
+		and finish.can(panel.info(), panel.detail(), "ready")
+		and not review.is_open()
+		and not work.is_open()
+end
+commands.when.assignable = function()
+	local info = panel.info()
+	return commands.when.detailed()
+		and info.kind == "issue"
+		and panel.detail() ~= nil
+		and not review.is_open()
+		and not work.is_open()
 end
 commands.when.logged = function()
 	return commands.when.detailed() and panel.log_url() ~= nil
@@ -269,6 +298,14 @@ local function command(id)
 		end
 	elseif id == "comment_send" then
 		return comment.send(panel.info(), panel.detail())
+	elseif id == "close_item" then
+		return finish.close(panel.info(), panel.detail())
+	elseif id == "merge" then
+		return finish.open_merge(panel.info(), panel.detail())
+	elseif id == "ready" then
+		return finish.ready(panel.info(), panel.detail())
+	elseif id == "assign" then
+		return finish.assign(panel.info(), panel.detail())
 	elseif id == "mark_read" then
 		return act.mark_read(current_row())
 	elseif id == "diff_previous" then
@@ -512,6 +549,7 @@ local function render(size, now, reduce_motion)
 		palette.view(root)
 		lists.view(root)
 		work.overlay(root, panel.info(), panel.detail())
+		finish.overlay(root, panel.info(), panel.detail())
 		help.view(root)
 	end
 	kit.start_toasts(u.now)
@@ -571,6 +609,9 @@ local function on_action(action)
 	end
 	if reply == nil then
 		reply = help.action(action)
+	end
+	if reply == nil then
+		reply = finish.action(action, panel.info(), panel.detail())
 	end
 	if reply == nil then
 		reply = panel.action(action)

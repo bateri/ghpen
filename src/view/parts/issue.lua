@@ -2,6 +2,7 @@
 -- issues under it and the pull requests that close it, the description and the comments.
 
 local kit = require("../lib/kit")
+local finish = require("./finish")
 local icons = require("./icons")
 local pull = require("./pull")
 local words = require("./words")
@@ -86,14 +87,20 @@ local function labels(list)
 end
 
 -- The table at the head of the panel: what GitHub holds of the issue besides its words.
-function issue.facts(d)
+function issue.facts(d, info)
 	local box = b.div():col():no_shrink()
 	if #d.labels > 0 then
 		box:child(field("Labels", labels(d.labels)))
 	end
-	if #d.assignees > 0 then
-		box:child(field("Assignees", b.text(table.concat(d.assignees, ", ")):truncate():min_w(0)))
+	-- (Assignees is there on every issue, with no one named where there is none: at its end is the one
+	-- button that puts the person on the issue or takes them off it.)
+	local assignees = #d.assignees > 0 and b.text(table.concat(d.assignees, ", ")):truncate():min_w(0):grow(1)
+		or b.text("No one"):color("dim"):grow(1):min_w(0)
+	local who = b.div():row():items_center():gap(8):grow(1):min_w(0):child(assignees)
+	if info ~= nil then
+		who:child(finish.assign_button(info, d))
 	end
+	box:child(field("Assignees", who))
 	if d.milestone ~= nil then
 		box:child(field("Milestone", b.text(d.milestone):truncate():min_w(0)))
 	end

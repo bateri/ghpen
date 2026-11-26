@@ -7,6 +7,7 @@
 local kit = require("../lib/kit")
 local commands = require("./commands")
 local diff = require("./diff")
+local finish = require("./finish")
 local review = require("./review")
 local work = require("./work")
 local comment = require("./comment")
@@ -308,6 +309,7 @@ function panel.refresh()
 	end
 end
 act.panel_refresh = panel.refresh
+act.panel_show = panel.show
 
 -- Before each render: the panel follows the cursor once it rests on another line, and asks again when
 -- the list has come anew.
@@ -442,7 +444,7 @@ local host = {
 	files_open = true,
 	-- The field of the comment, at the end of the conversation.
 	comment = function()
-		return comment.view(P.open)
+		return comment.view(P.open, finish.close_slot(P.open, panel.detail()))
 	end,
 	label = function(id)
 		return commands.label(id)
@@ -506,16 +508,22 @@ local TONES = {
 	dim = { icons.ring, "dim" },
 }
 
-local function merge_line(detail)
+local function merge_line(info, detail)
 	local tone = TONES[detail.tone] or TONES.dim
-	return b.div()
+	local line = b.div()
 		:row()
 		:items_center()
 		:gap(8)
 		:mt(14)
 		:no_shrink()
 		:child(tone[1]())
-		:child(b.text(detail.merge):color(tone[2]):wrap():min_w(0):grow(1))
+		:child(b.text(detail.merge):color(tone[2]):wrap():min_w(0):grow(1):id("panel-merge-words"))
+	-- (At its end, the one place: Ready for review on a draft, Merge pull request on an open pull request.)
+	local button = finish.merge_button(info, detail)
+	if button ~= nil then
+		line:child(b.div():id("panel-merge-end"):no_shrink():child(button))
+	end
+	return line
 end
 
 -- The buttons at the head: what is done with it at the start of the line (Work on and Review are there
@@ -605,7 +613,7 @@ local function top(info, entry, detail)
 				:child(b.text(detail.author):weight(700):no_shrink())
 				:child(b.text(detail.head .. " \u{2192} " .. detail.base):color("dim"):truncate():min_w(0))
 		)
-		box:child(merge_line(detail))
+		box:child(merge_line(info, detail))
 	elseif detail ~= nil and (info.kind == "issue" or info.kind == "discussion") then
 		box:child(
 			b.div()
@@ -618,7 +626,7 @@ local function top(info, entry, detail)
 				:child(b.text("opened it on " .. words.date(detail.created)):color("dim"):no_shrink())
 		)
 		if info.kind == "issue" then
-			box:child(issue.facts(detail))
+			box:child(issue.facts(detail, info))
 		end
 	elseif info.kind == "note" then
 		-- (Why it is in the Inbox, as the list says it.)
@@ -777,6 +785,10 @@ function panel.press(id)
 	local linked = string.match(id, "^linked:(%d+)$")
 	if linked ~= nil then
 		return panel.open_linked(tonumber(linked))
+	end
+	local finished = finish.press(id, P.open, panel.detail())
+	if finished ~= nil then
+		return finished
 	end
 	local sent = review.press(id, panel.detail())
 	if sent == nil then

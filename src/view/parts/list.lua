@@ -134,6 +134,37 @@ function list.next_unread(id)
 	return nil
 end
 
+-- The groups whose rows are done with: a row that was finished goes to one of them.
+local DONE = { ["issues:Closed"] = true, ["mine:merged"] = true, ["mine:closed"] = true }
+
+-- The row after the one `id`, else the one before it, that is not in a group of the finished: where the cursor
+-- goes as one is finished. The row (as `panel.show` takes it), or nil where there is none.
+function list.next_open(id)
+	local at = nil
+	for index, item in L.items do
+		if item.kind == "row" and item.row.id == id then
+			at = index
+		end
+	end
+	if at == nil then
+		return nil
+	end
+	local function open(item)
+		return item.kind == "row" and not DONE[item.group.key]
+	end
+	for index = at + 1, #L.items do
+		if open(L.items[index]) then
+			return L.items[index].row
+		end
+	end
+	for index = at - 1, 1, -1 do
+		if open(L.items[index]) then
+			return L.items[index].row
+		end
+	end
+	return nil
+end
+
 -- The cursor goes to the row `id` when the list comes next.
 function list.want(id)
 	L.want = id

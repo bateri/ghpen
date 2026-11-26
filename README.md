@@ -87,6 +87,21 @@ words and does not send again.
 
 <img src="docs/review-form.png" width="720" alt="the review form: Comment, Approve or Request changes, with the gh command that does the same">
 
+### Close, merge and assign
+
+The end of a pull request or an issue has one place for closing it, left of Comment: `X`. On an issue it
+opens a menu (Close as completed, Close as not planned), and with words in the field it says Close with
+comment, which sends the comment first and closes after it. A pull request closes at once, and a closed one
+says Reopen. A closed issue goes to the folded Closed group of My issues and the cursor goes on to the next
+open one, so a list of issues can be closed one `X` after another.
+
+`M` on a pull request that GitHub would merge asks how (Create a merge commit, Squash and merge or Rebase and
+merge: the ways the repository allows, the one it prefers first) and merges onto the commit you looked at; where
+GitHub would not (a conflict, a check it waits for, no right to merge) the button is dim and says why. `R` makes
+a draft ready for review. `A` puts you on an issue or takes you off it (Assign yourself, Unassign me).
+
+<img src="docs/merge-dialog.png" width="720" alt="Merge pull request: the ways the repository allows, Squash and merge first"> <img src="docs/draft-panel.png" width="720" alt="a draft: Ready for review at the end of the merge line">
+
 ### Work on it
 
 `W` on an open pull request or issue hands it to Claude, Codex or Cursor in a new pane of bateri. Pick the

@@ -10,7 +10,7 @@
     "isDraft": false,
     "state": "OPEN",
     "mergeable": "MERGEABLE",
-    "mergeStateStatus": "CLEAN",
+    "mergeStateStatus": "BLOCKED",
     "reviewDecision": "CHANGES_REQUESTED",
     "headRefName": "ada/rate-limits",
     "baseRefName": "main",

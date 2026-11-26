@@ -10,7 +10,7 @@
     "isDraft": false,
     "state": "OPEN",
     "mergeable": "MERGEABLE",
-    "mergeStateStatus": "CLEAN",
+    "mergeStateStatus": "BLOCKED",
     "reviewDecision": "REVIEW_REQUIRED",
     "headRefName": "kofi-dev/pr-236",
     "baseRefName": "main",

@@ -41,8 +41,9 @@ local function why_not(info)
 end
 
 -- Sends the words of the comment on `info` (what the panel has open, `detail` what GitHub told of it).
--- They stay where they are until GitHub says it has them. The reply.
-function comment.send(info, detail)
+-- They stay where they are until GitHub says it has them; where they have gone, `follow` is done (Close
+-- with comment: the closing). The reply.
+function comment.send(info, detail, follow)
 	if detail == nil or detail.nodeId == nil or not comment.sendable(info) then
 		return true
 	end
@@ -67,11 +68,21 @@ function comment.send(info, detail)
 		-- or the issue is read again with the comment among its own.
 		local had = compose.typing(slot)
 		compose.reset(slot)
-		kit.toast("Comment sent", "ok")
 		act.panel_refresh()
+		if follow ~= nil then
+			-- (A comment sent to close with: what follows says the rest.)
+			follow()
+		else
+			kit.toast("Comment sent", "ok")
+		end
 		return had and u:focus(nil) or true
 	end)
 	return true
+end
+
+-- Says `words` under the field of the comment on `info`, where what was sent is not all that was meant.
+function comment.say(info, words)
+	C.problems[slot_of(info)] = words
 end
 
 -- Gives the keyboard to the field of the comment on `info`. The reply.
@@ -79,8 +90,9 @@ function comment.focus(info)
 	return compose.focus(slot_of(info))
 end
 
--- The field and Comment, at the end of the conversation of `info`.
-function comment.view(info)
+-- The field and Comment, at the end of the conversation of `info`; left of Comment is `place`, the one place
+-- that closes or reopens it (the panel makes it: it is of what is open, not of the words), or nil.
+function comment.view(info, place)
 	local slot = slot_of(info)
 	local sending = C.sending[slot] == true
 	local field = compose.view(slot, { hint = "Leave a comment", label = "Comment", sending = sending, height = 84 })
@@ -97,16 +109,21 @@ function comment.view(info)
 		suffix = commands.label("comment_send"),
 		tip = ready and "Send the comment to GitHub" or why_not(info),
 	})
-	-- What GitHub did not do is said at the start of the row of Comment, which stays where it is: a
-	-- refusal moves nothing.
-	local said = b.spacer()
+	-- What GitHub did not do is said under the field, across the whole of its width: the row under it is
+	-- the close place and Comment, which leave a line of words no room.
 	local problem = C.problems[slot]
 	if problem ~= nil then
-		said = b.div():row():items_start():gap(8):grow(1):min_w(0):child(
-			b.div():size(7, 7):rounded(4):bg("warning"):no_shrink():mt(11)
-		):child(b.text(problem):text_size(SIZE.small):color("warning"):wrap():min_w(0):grow(1):mt(7))
+		box:child(
+			b.div():row():items_start():gap(8):no_shrink():child(
+				b.div():size(7, 7):rounded(4):bg("warning"):no_shrink():mt(7)
+			):child(b.text(problem):text_size(SIZE.small):color("warning"):wrap():min_w(0):grow(1):mt(3))
+		)
 	end
-	box:child(b.div():row():items_start():gap(12):no_shrink():child(said):child(button))
+	local row = b.div():row():items_start():gap(12):no_shrink():child(b.spacer())
+	if place ~= nil then
+		row:child(place)
+	end
+	box:child(row:child(button))
 	return box
 end
 

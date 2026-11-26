@@ -118,7 +118,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Light, "light-diff.png");
     let mut page = lists(BIG, &fonts)?;
     page.press("j")?;
-    opened(&mut page, "This branch has conflicts that must be resolved")?;
+    opened(&mut page, "This branch has conflicts")?;
     page.click("file:3")?;
     page.wait_for(crate::page_tests::WITHIN, |page| {
         page.says("This diff is too large to show here")
@@ -165,6 +165,22 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.wait_for(crate::page_tests::WITHIN, |page| page.says("Mark as read"))?;
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "keys.png");
+
+    // What is finished from the panel: a pull request that is ready with the dialog of the ways to merge
+    // it, and a draft with Ready for review (the issue's Close place and Assign are in issue-panel.png).
+    let mut page = lists(BIG, &fonts)?;
+    crate::page_tests::go_to(&mut page, "#227");
+    opened(&mut page, "No unresolved conversations")?;
+    page.press("m")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Merge #227 into main?")
+    })?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "merge-dialog.png");
+    let mut page = lists(BIG, &fonts)?;
+    crate::page_tests::go_to(&mut page, "#233");
+    opened(&mut page, "acme/api #233")?;
+    save(&page, &fonts, Palette::Dark, "draft-panel.png");
 
     // The Inbox, a pull request of it beside the list.
     let mut page = lists(BIG, &fonts)?;
@@ -245,7 +261,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Dark, "work-task.png");
     let mut page = lists(BIG, &fonts)?;
     page.press("j")?;
-    opened(&mut page, "This branch has conflicts that must be resolved")?;
+    opened(&mut page, "This branch has conflicts")?;
     page.press("w")?;
     page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
     page.advance(0.5)?;

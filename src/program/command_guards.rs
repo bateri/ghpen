@@ -105,6 +105,10 @@ fn no_key_of_the_table_is_a_shifted_sign_or_digit() {
 /// and the palette: the id of the button (a dynamic one by what it begins with) and the command.
 const BUTTONS: &[(&str, &str)] = &[
     ("comment-send", "comment_send"),
+    ("close-slot", "close_item"),
+    ("panel-merge", "merge"),
+    ("panel-ready", "ready"),
+    ("assign-me", "assign"),
     ("diff-back", "back"),
     ("diff-previous", "diff_previous"),
     ("diff-next", "diff_next"),

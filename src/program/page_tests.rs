@@ -68,6 +68,8 @@ pub(crate) enum Writes {
     Lost,
     /// GitHub does not take it, and says why.
     Refused,
+    /// A comment is made, and so is any other write but the closing of an issue, which GitHub does not take.
+    ClosingRefused,
 }
 
 /// What a write that was made did, as GitHub's lists show it afterwards (unless the index is behind).
@@ -124,12 +126,16 @@ impl Did {
                 reason,
             } if of == id => {
                 object.insert("closed".to_owned(), (*closed).into());
+                object.insert("viewerCanClose".to_owned(), (!*closed).into());
+                object.insert("viewerCanReopen".to_owned(), (*closed).into());
                 if *closed {
                     object.insert("stateReason".to_owned(), (*reason).into());
                 }
             }
             Self::Pull { id: of, state } if of == id => {
                 object.insert("state".to_owned(), (*state).into());
+                object.insert("viewerCanClose".to_owned(), (*state == "OPEN").into());
+                object.insert("viewerCanReopen".to_owned(), (*state == "CLOSED").into());
             }
             Self::Ready { id: of } if of == id => {
                 object.insert("isDraft".to_owned(), false.into());
@@ -138,6 +144,7 @@ impl Did {
                 if let Some(nodes) = object
                     .get_mut("assignees")
                     .and_then(|assignees| assignees["nodes"].as_array_mut())
+                    && !nodes.iter().any(|node| node["id"] == person.as_str())
                 {
                     nodes.push(serde_json::json!({ "login": "ada", "id": person }));
                 }
@@ -288,10 +295,18 @@ impl Canned {
             },
             _ => return,
         };
-        self.did
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(did);
+        let mut done = self.did.lock().unwrap_or_else(PoisonError::into_inner);
+        // (What is assigned and taken off again is one or the other, as GitHub has it: the last said.)
+        match &did {
+            Did::Assign { subject, person } => done.retain(
+                |each| !matches!(each, Did::Unassign { subject: s, person: p } if s == subject && p == person),
+            ),
+            Did::Unassign { subject, person } => done.retain(
+                |each| !matches!(each, Did::Assign { subject: s, person: p } if s == subject && p == person),
+            ),
+            _ => {}
+        }
+        done.push(did);
     }
 
     /// What the stand-in files say, as GitHub says it now: with what the writes did, unless the index is
@@ -412,6 +427,17 @@ impl Canned {
             .count()
     }
 
+    /// The operations asked, in order, of those named in `names`.
+    pub(crate) fn order_of(&self, names: &[&str]) -> Vec<String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, operation)| names.contains(&operation.as_str()))
+            .map(|(_, operation)| operation.clone())
+            .collect()
+    }
+
     /// Every run of `gh`, as its arguments joined.
     pub(crate) fn runs(&self) -> Vec<String> {
         self.asked
@@ -515,8 +541,14 @@ impl Gh for Canned {
                 "SearchIssues" => SEARCH_ISSUES,
                 "AddComment" | "AddReview" | "CloseIssue" | "ReopenIssue" | "ClosePull"
                 | "ReopenPull" | "MergePull" | "ReadyPull" | "Assign" | "Unassign" => {
-                    return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
-                        Writes::Made => {
+                    let writes = *self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+                    let writes = match (writes, operation.as_str()) {
+                        (Writes::ClosingRefused, "CloseIssue") => Writes::Refused,
+                        (Writes::ClosingRefused, _) => Writes::Made,
+                        (other, _) => other,
+                    };
+                    return match writes {
+                        Writes::Made | Writes::ClosingRefused => {
                             self.remember(&args, call.stdin);
                             ran(
                                 true,
@@ -612,7 +644,7 @@ impl Gh for Canned {
         {
             return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
                 Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
-                Writes::Made => {
+                Writes::Made | Writes::ClosingRefused => {
                     self.remember(&args, call.stdin);
                     ran(true, "", "")
                 }
@@ -1129,11 +1161,7 @@ fn open_panel(page: &mut Page, on: &str, ready: &str) {
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn enter_opens_the_pull_request_beside_the_list_and_escape_closes_it() {
     let (gh, _session, mut page) = open_lists(WIDE);
-    open_panel(
-        &mut page,
-        "#231",
-        "Blocked: 1 check failing, changes requested",
-    );
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
     // The list is still there, and the panel is a pull request whole: its head, its sections.
     assert!(page.says("#96"), "{}", said(&page));
     for words in [
@@ -1203,11 +1231,7 @@ fn the_panel_follows_the_cursor_once_it_rests_and_asks_github_once_for_each() {
     page.press("down").expect("down");
     page.wait_for(WITHIN, |page| page.says("acme/web #96"))
         .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
-    assert!(
-        page.says("This branch has conflicts that must be resolved"),
-        "{}",
-        said(&page)
-    );
+    assert!(page.says("This branch has conflicts"), "{}", said(&page));
     assert_eq!(gh.times("PullDetail"), 2);
 }
 
@@ -1280,10 +1304,8 @@ fn what_an_issue_is_tied_to_opens_in_the_panel_by_a_press_and_by_the_menu_of_its
     open_panel(&mut page, "#224", "Count 304s in the usage numbers");
     // A press on the pull request that closes it opens it beside the issues, which do not hold it.
     page.click("linked:3").expect("the pull request is pressed");
-    page.wait_for(WITHIN, |page| {
-        page.says("Blocked: 1 check failing, changes requested")
-    })
-    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
     assert!(page.says("acme/api #231"), "{}", said(&page));
     assert!(
         page.says("#218"),
@@ -1493,7 +1515,16 @@ fn the_card_of_keys_writes_each_key_once_and_has_the_diff_and_the_inbox() {
     assert_eq!(text.matches("Send the review").count(), 1, "{text}");
     // The caps of a key are once on the screen: the line of keys under the card says nothing.
     assert_eq!(text.matches("refresh").count(), 0, "{text}");
-    assert_eq!(text.matches("|R|").count(), 1, "{text}");
+    assert_eq!(text.matches("\u{2318}|R|").count(), 1, "{text}");
+    // What is finished from the panel has its keys on the card.
+    for words in [
+        "Close it, or open it again",
+        "Merge the pull request",
+        "Make the draft ready for review",
+        "Assign yourself, or unassign me",
+    ] {
+        assert!(text.contains(words), "{words:?}: {text}");
+    }
 }
 
 #[test]
@@ -1686,12 +1717,7 @@ fn lines_selected_in_a_diff_are_copied_as_code_with_no_marks_or_numbers() {
 fn a_file_github_does_not_diff_says_so_and_the_buttons_that_have_nowhere_to_go_are_dim() {
     let (_gh, _session, mut page) = open_lists(WIDE);
     page.press("j").expect("j");
-    open_diff(
-        &mut page,
-        "#96",
-        "This branch has conflicts that must be resolved",
-        3,
-    );
+    open_diff(&mut page, "#96", "This branch has conflicts", 3);
     page.wait_for(WITHIN, |page| {
         page.says("This diff is too large to show here")
     })
@@ -2077,6 +2103,437 @@ fn a_review_github_refuses_says_why_under_the_form_and_keeps_the_words() {
     assert_eq!(gh.times("AddReview"), 1);
 }
 
+// --- What is finished from the panel ---------------------------------------------------------------------
+
+/// Moves the cursor down the lines to the one that says `words`.
+pub(crate) fn go_to(page: &mut Page, words: &str) {
+    for _ in 0..60 {
+        if cursor(page).contains(words) {
+            return;
+        }
+        page.press("j").expect("j");
+    }
+    panic!("the cursor never came to {words:?}: {}", said(page));
+}
+
+/// The words of the issue #224 in the list (the panel says its title too).
+const ROW_224: &str = "api|#224|Rate limit headers are missing on 304";
+
+/// The page on My issues with #224 open in the panel.
+fn open_issue_224() -> (Arc<Canned>, Arc<Session>, Page) {
+    let (gh, session, mut page) = open_lists(WIDE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Count 304s in the usage numbers");
+    page.wait_for(WITHIN, |page| pressable(page, "close-slot"))
+        .unwrap_or_else(|why| panic!("Close issue: {why:?}: {}", said(&page)));
+    (gh, session, page)
+}
+
+/// The variables of the call number `at` of the operation `name`.
+fn sent_variables(gh: &Canned, name: &str, at: usize) -> serde_json::Value {
+    let body: serde_json::Value = serde_json::from_str(&gh.bodies(name)[at]).expect("a JSON body");
+    body["variables"].clone()
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn x_closes_an_issue_as_not_planned_the_cursor_and_the_panel_go_on_and_a_list_that_lags_does_not_bring_it_back()
+ {
+    let (gh, _session, mut page) = open_issue_224();
+    assert!(page.says("Close issue"), "{}", said(&page));
+    assert!(said(&page).contains(ROW_224), "{}", said(&page));
+    page.press("x").expect("x");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    assert_eq!(
+        menu_titles(&page),
+        vec!["Close as completed", "Close as not planned"]
+    );
+    page.pick_titled("Close as not planned").expect("the pick");
+    page.wait_for(WITHIN, |_| gh.times("CloseIssue") == 1)
+        .unwrap_or_else(|why| panic!("one closing: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "CloseIssue", 0);
+    assert_eq!(sent["issue"], "I_acme_api_224");
+    assert_eq!(sent["reason"], "NOT_PLANNED");
+    page.wait_for(WITHIN, |page| page.says("Closed #224 as not planned"))
+        .unwrap_or_else(|why| panic!("the toast: {why:?}: {}", said(&page)));
+    // The row is in the group Closed (folded); the cursor is on the next open issue and the panel has it.
+    page.wait_for(WITHIN, |page| {
+        !said(page).contains(ROW_224) && said(page).contains("Closed|1")
+    })
+    .unwrap_or_else(|why| panic!("the row is in Closed: {why:?}: {}", said(&page)));
+    cursor_on(&mut page, "#143");
+    page.wait_for(WITHIN, |page| page.says("acme/web #143"))
+        .unwrap_or_else(|why| panic!("the next issue is open: {why:?}: {}", said(&page)));
+    // The lists asked for again while GitHub's index is behind (it still says the issue is open) do not
+    // bring the row back.
+    gh.lag();
+    let asked = gh.times("MyIssues");
+    page.press("mod+r").expect("refresh");
+    page.wait_for(WITHIN, |_| gh.times("MyIssues") > asked)
+        .expect("the lists are asked again");
+    page.advance(0.8).expect("a moment");
+    assert!(!said(&page).contains(ROW_224), "{}", said(&page));
+    assert!(said(&page).contains("Closed|1"), "{}", said(&page));
+    assert_eq!(gh.times("CloseIssue"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_closed_issue_in_the_closed_group_is_opened_again_by_x_and_goes_back_among_the_open() {
+    let (gh, _session, mut page) = open_issue_224();
+    page.press("x").expect("x");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    page.pick_titled("Close as completed").expect("the pick");
+    page.wait_for(WITHIN, |page| said(page).contains("Closed|1"))
+        .unwrap_or_else(|why| panic!("the row is in Closed: {why:?}: {}", said(&page)));
+    assert_eq!(sent_variables(&gh, "CloseIssue", 0)["reason"], "COMPLETED");
+    // The group is folded: open it, and the row is in it.
+    page.press("end").expect("end");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| said(page).contains("api|#224|Rate limit"))
+        .unwrap_or_else(|why| panic!("the group is open: {why:?}: {}", said(&page)));
+    go_to(&mut page, "#224");
+    page.wait_for(WITHIN, |page| {
+        page.says("Reopen issue") && pressable(page, "close-slot")
+    })
+    .unwrap_or_else(|why| panic!("Reopen issue: {why:?}: {}", said(&page)));
+    page.press("x").expect("x");
+    // (Opening it again has no reason to give: no menu.)
+    page.wait_for(WITHIN, |_| gh.times("ReopenIssue") == 1)
+        .unwrap_or_else(|why| panic!("one reopening: {why:?}: {}", said(&page)));
+    assert!(page.menu().is_none(), "{}", said(&page));
+    assert_eq!(
+        sent_variables(&gh, "ReopenIssue", 0)["issue"],
+        "I_acme_api_224"
+    );
+    page.wait_for(WITHIN, |page| {
+        page.says("Opened #224 again") && !said(page).contains("Closed|")
+    })
+    .unwrap_or_else(|why| panic!("it is among the open: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| page.says("Close issue"))
+        .unwrap_or_else(|why| panic!("Close issue again: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_issue_github_does_not_close_says_why_stays_open_and_says_nothing_of_a_comment() {
+    let (gh, _session, mut page) = open_issue_224();
+    gh.set_writes(Writes::Refused);
+    page.press("x").expect("x");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    page.pick_titled("Close as completed").expect("the pick");
+    page.wait_for(WITHIN, |page| {
+        page.says("Can not approve your own pull request")
+    })
+    .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&page)));
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("CloseIssue"), 1);
+    assert!(said(&page).contains(ROW_224), "{}", said(&page));
+    assert!(!page.says("The comment was sent"), "{}", said(&page));
+    assert!(page.says("Close issue"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn close_with_comment_sends_the_comment_first_and_closes_only_where_it_went() {
+    let (gh, _session, mut page) = open_issue_224();
+    let editor = compose_editor("comment:acme/api#224");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there: {why:?}: {}", said(&page)));
+    page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .expect("the keyboard is in the field");
+    page.type_text("Not planned for 3.0").expect("the words");
+    page.wait_for(WITHIN, |page| page.says("Close with comment"))
+        .unwrap_or_else(|why| panic!("the place says so: {why:?}: {}", said(&page)));
+    // The answer of the comment is lost: nothing says whether it went, and nothing is closed.
+    gh.set_writes(Writes::Lost);
+    page.click("close-slot").expect("the place");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    page.pick_titled("Close as completed").expect("the pick");
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.advance(1.0).expect("a moment");
+    assert_eq!(gh.times("AddComment"), 1);
+    assert_eq!(gh.times("CloseIssue"), 0);
+    assert_eq!(
+        page.editor_text(&editor).as_deref(),
+        Some("Not planned for 3.0")
+    );
+    // Now GitHub takes the comment and does not take the closing: the field is empty and says so.
+    gh.set_writes(Writes::ClosingRefused);
+    page.click("close-slot").expect("the place");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    page.pick_titled("Close as not planned").expect("the pick");
+    page.wait_for(WITHIN, |page| {
+        page.says("The comment was sent; the issue is still open")
+    })
+    .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("AddComment"), 2);
+    assert_eq!(gh.times("CloseIssue"), 1);
+    assert_eq!(
+        sent_variables(&gh, "AddComment", 1)["body"],
+        "Not planned for 3.0"
+    );
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#224-1")
+            .as_deref()
+            == Some("")
+    })
+    .unwrap_or_else(|why| panic!("the field is empty: {why:?}: {}", said(&page)));
+    // And where both go, the comment goes first, once, and the issue is closed.
+    gh.set_writes(Writes::Made);
+    page.press("shift+m").expect("shift and m");
+    page.type_text("Done in #231").expect("the words");
+    page.wait_for(WITHIN, |page| page.says("Close with comment"))
+        .expect("the place says so");
+    page.click("close-slot").expect("the place");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    page.pick_titled("Close as completed").expect("the pick");
+    page.wait_for(WITHIN, |_| gh.times("CloseIssue") == 2)
+        .unwrap_or_else(|why| panic!("the second closing: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("AddComment"), 3);
+    // Each time the comment went first and the closing came after it (the one whose comment was lost has
+    // no closing at all).
+    assert_eq!(
+        gh.order_of(&["AddComment", "CloseIssue"]),
+        [
+            "AddComment",
+            "AddComment",
+            "CloseIssue",
+            "AddComment",
+            "CloseIssue"
+        ]
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pull_request_that_cannot_be_merged_has_a_dim_button_and_m_opens_no_dialog() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    go_to(&mut page, "#96");
+    open_panel(&mut page, "#96", "acme/web #96");
+    page.wait_for(WITHIN, |page| page.says("Merge pull request"))
+        .unwrap_or_else(|why| panic!("the button: {why:?}: {}", said(&page)));
+    assert!(!pressable(&page, "panel-merge"), "{}", said(&page));
+    page.press("m").expect("m");
+    page.advance(0.5).expect("a moment");
+    assert!(!page.says("Merge #96 into main?"), "{}", said(&page));
+    assert_eq!(gh.times("MergePull"), 0);
+    // A draft has no Merge pull request; it has Ready for review.
+    assert!(!page.says("Ready for review"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn m_asks_how_to_merge_in_the_words_of_the_repository_and_the_choice_goes_with_the_commit_looked_at()
+ {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    go_to(&mut page, "#227");
+    open_panel(&mut page, "#227", "acme/api #227");
+    page.wait_for(WITHIN, |page| pressable(page, "panel-merge"))
+        .unwrap_or_else(|why| panic!("Merge pull request: {why:?}: {}", said(&page)));
+    page.press("m").expect("m");
+    page.wait_for(WITHIN, |page| page.says("Merge #227 into main?"))
+        .unwrap_or_else(|why| panic!("the dialog: {why:?}: {}", said(&page)));
+    for words in [
+        "Return 429 with a Retry-After header",
+        "Create a merge commit",
+        "Squash and merge",
+        "Cancel",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    // (The repository does not rebase.)
+    assert!(!page.says("Rebase and merge"), "{}", said(&page));
+    // Esc gives it up: nothing is merged.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("Merge #227 into main?"))
+        .unwrap_or_else(|why| panic!("the dialog is gone: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("MergePull"), 0);
+    // The pointer chooses another way than the one GitHub offers first.
+    page.click("panel-merge").expect("the button");
+    page.wait_for(WITHIN, |page| page.says("Merge #227 into main?"))
+        .expect("the dialog again");
+    page.click("merge-dialog2/action/merge")
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |_| gh.times("MergePull") == 1)
+        .unwrap_or_else(|why| panic!("one merge: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "MergePull", 0);
+    assert_eq!(sent["pull"], "PR_acme_api_227");
+    assert_eq!(sent["method"], "MERGE");
+    assert_eq!(sent["oid"], "c4ef50dcb0b3ac7b326086b94462b17eee9dcf36");
+    page.wait_for(WITHIN, |page| {
+        page.says("Merged #227 into main") && said(page).contains("Merged|13")
+    })
+    .unwrap_or_else(|why| panic!("it is in Merged: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| !pressable(page, "panel-merge"))
+        .expect("nothing is left to merge");
+    // What GitHub offers first is what Enter chooses, and that is a squash.
+    go_to(&mut page, "#61");
+    open_panel(&mut page, "#61", "acme/infra #61");
+    page.wait_for(WITHIN, |page| pressable(page, "panel-merge"))
+        .expect("Merge pull request");
+    page.press("m").expect("m");
+    page.wait_for(WITHIN, |page| page.says("Merge #61 into main?"))
+        .expect("the dialog");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |_| gh.times("MergePull") == 2)
+        .unwrap_or_else(|why| panic!("the second merge: {why:?}: {}", said(&page)));
+    assert_eq!(sent_variables(&gh, "MergePull", 1)["method"], "SQUASH");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn r_makes_a_draft_ready_for_review_and_it_goes_from_draft_to_in_review() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    go_to(&mut page, "#233");
+    open_panel(&mut page, "#233", "acme/api #233");
+    page.wait_for(WITHIN, |page| pressable(page, "panel-ready"))
+        .unwrap_or_else(|why| panic!("Ready for review: {why:?}: {}", said(&page)));
+    assert!(!page.says("Merge pull request"), "{}", said(&page));
+    assert!(said(&page).contains("Draft|2"), "{}", said(&page));
+    page.press("r").expect("r");
+    page.wait_for(WITHIN, |_| gh.times("ReadyPull") == 1)
+        .unwrap_or_else(|why| panic!("one call: {why:?}: {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "ReadyPull", 0)["pull"],
+        "PR_acme_api_233"
+    );
+    page.wait_for(WITHIN, |page| {
+        page.says("Marked #233 ready for review")
+            && said(page).contains("Draft|1")
+            && said(page).contains("In review|4")
+    })
+    .unwrap_or_else(|why| panic!("it is in review: {why:?}: {}", said(&page)));
+    // It is no draft now: the button is gone, and r does nothing.
+    page.wait_for(WITHIN, |page| !pressable(page, "panel-ready"))
+        .expect("Ready for review is gone");
+    page.press("r").expect("r");
+    page.advance(0.5).expect("a moment");
+    assert_eq!(gh.times("ReadyPull"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn x_closes_a_pull_request_with_no_reason_and_opens_it_again_where_it_was_closed() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    go_to(&mut page, "#227");
+    open_panel(&mut page, "#227", "acme/api #227");
+    page.wait_for(WITHIN, |page| page.says("Close pull request"))
+        .unwrap_or_else(|why| panic!("the place: {why:?}: {}", said(&page)));
+    page.press("x").expect("x");
+    page.wait_for(WITHIN, |_| gh.times("ClosePull") == 1)
+        .unwrap_or_else(|why| panic!("one closing: {why:?}: {}", said(&page)));
+    assert!(page.menu().is_none(), "{}", said(&page));
+    assert_eq!(
+        sent_variables(&gh, "ClosePull", 0)["pull"],
+        "PR_acme_api_227"
+    );
+    page.wait_for(WITHIN, |page| {
+        page.says("Closed #227") && page.says("Reopen pull request")
+    })
+    .unwrap_or_else(|why| panic!("it is closed: {why:?}: {}", said(&page)));
+    // A closed pull request has nothing to merge.
+    assert!(!pressable(&page, "panel-merge"), "{}", said(&page));
+    page.press("x").expect("x");
+    page.wait_for(WITHIN, |_| gh.times("ReopenPull") == 1)
+        .unwrap_or_else(|why| panic!("one reopening: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        page.says("Opened #227 again") && page.says("Close pull request")
+    })
+    .unwrap_or_else(|why| panic!("it is open: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_takes_the_person_off_an_issue_and_puts_them_on_it_again_and_the_panel_stays_on_it() {
+    let (gh, _session, mut page) = open_issue_224();
+    assert!(page.says("Unassign me"), "{}", said(&page));
+    assert!(said(&page).contains(ROW_224), "{}", said(&page));
+    page.press("a").expect("a");
+    page.wait_for(WITHIN, |_| gh.times("Unassign") == 1)
+        .unwrap_or_else(|why| panic!("one call: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "Unassign", 0);
+    assert_eq!(sent["subject"], "I_acme_api_224");
+    assert_eq!(sent["person"], "U_kgDOada");
+    // The issue leaves My issues and the panel stays on it, as it was: now it offers the other.
+    page.wait_for(WITHIN, |page| {
+        page.says("Assign yourself") && !said(page).contains(ROW_224)
+    })
+    .unwrap_or_else(|why| panic!("it left the list: {why:?}: {}", said(&page)));
+    assert!(
+        page.says("Rate limit headers are missing on 304"),
+        "{}",
+        said(&page)
+    );
+    // The one that undoes it: the issue is among the person's again.
+    page.press("a").expect("a");
+    page.wait_for(WITHIN, |_| gh.times("Assign") == 1)
+        .unwrap_or_else(|why| panic!("the second call: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "Assign", 0);
+    assert_eq!(sent["subject"], "I_acme_api_224");
+    assert_eq!(sent["person"], "U_kgDOada");
+    page.wait_for(WITHIN, |page| {
+        page.says("Unassign me") && said(page).contains(ROW_224)
+    })
+    .unwrap_or_else(|why| panic!("it is back: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn in_a_panel_as_narrow_as_it_goes_the_close_place_and_comment_and_the_merge_line_do_not_overlap() {
+    // (A page 910 points wide gives the panel its least: 460.)
+    let (_gh, _session, mut page) = open_lists((910.0, 720.0));
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.wait_for(WITHIN, |page| page.bounds("close-slot").is_some())
+        .unwrap_or_else(|why| panic!("the place: {why:?}: {}", said(&page)));
+    // (Words in the field: Comment can be pressed, and has its name.)
+    page.press("shift+m").expect("shift and m");
+    page.type_text("Looks right").expect("the words");
+    page.wait_for(WITHIN, |page| pressable(page, "comment-send"))
+        .unwrap_or_else(|why| panic!("Comment: {why:?}: {}", said(&page)));
+    let scroll = page.bounds("panel-scroll").expect("the box that scrolls");
+    let words = page.bounds("panel-merge-words").expect("the merge words");
+    // (Where GitHub would not merge it the button is dim and has no name of its own: its place has.)
+    let merge = page.bounds("panel-merge-end").expect("Merge pull request");
+    let close = page.bounds("close-slot").expect("the close place");
+    let send = page.bounds("comment-send").expect("Comment");
+    let right = scroll.x + scroll.w;
+    assert!(words.x + words.w <= merge.x + 0.5, "{words:?} {merge:?}");
+    assert!(merge.x + merge.w <= right + 0.5, "{merge:?} {right}");
+    assert!(close.x + close.w <= send.x + 0.5, "{close:?} {send:?}");
+    assert!(send.x + send.w <= right + 0.5, "{send:?} {right}");
+    // The close place is one width whatever it says, and Comment is on the same line.
+    assert!((close.w - 194.0).abs() < 1.0, "{close:?}");
+    assert!((close.y - send.y).abs() < 1.0, "{close:?} {send:?}");
+    // An issue's, which has the most to say (Close with comment and its mark) and a menu, is as wide.
+    page.press("escape").expect("escape");
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Count 304s in the usage numbers");
+    page.press("shift+m").expect("shift and m");
+    page.type_text("Looks right").expect("the words");
+    page.wait_for(WITHIN, |page| {
+        page.says("Close with comment") && pressable(page, "comment-send")
+    })
+    .unwrap_or_else(|why| panic!("the place says so: {why:?}: {}", said(&page)));
+    let issue = page.bounds("close-slot").expect("the close place");
+    let send = page.bounds("comment-send").expect("Comment");
+    assert!((issue.w - close.w).abs() < 0.5, "{issue:?} {close:?}");
+    assert!(issue.x + issue.w <= send.x + 0.5, "{issue:?} {send:?}");
+    assert!(send.x + send.w <= right + 0.5, "{send:?} {right}");
+}
+
 // --- Work on and the agents at work -----------------------------------------------------------------
 
 /// The page over a session that keeps what it hands to an agent in a folder of its own, and the panes it
@@ -2144,7 +2601,7 @@ fn w_opens_the_form_of_work_on_and_command_enter_hands_the_pull_request_to_bater
         &mut bench,
         "1",
         "#231",
-        "Blocked: 1 check failing, changes requested",
+        "Blocked: 1 check failing",
         "Work on acme/api #231",
     );
     for words in [
@@ -2311,7 +2768,7 @@ fn a_pull_request_by_someone_outside_says_so_under_start() {
         &mut bench,
         "2",
         "#236",
-        "Waiting for",
+        "acme/api #236",
         "Work on acme/api #236",
     );
     assert!(
@@ -2356,7 +2813,7 @@ fn the_words_of_the_person_end_the_prompt_and_stay_with_the_pull_request_until_i
         &mut bench,
         "1",
         "#231",
-        "Blocked: 1 check failing, changes requested",
+        "Blocked: 1 check failing",
         "Work on acme/api #231",
     );
     // Tab goes through the three choices and the task to the words.
@@ -2414,7 +2871,7 @@ fn where_bateri_says_no_the_form_stays_and_says_why_and_outside_bateri_start_is_
         &mut bench,
         "1",
         "#231",
-        "Blocked: 1 check failing, changes requested",
+        "Blocked: 1 check failing",
         "Work on acme/api #231",
     );
     bench.page.press("mod+enter").expect("command and enter");
