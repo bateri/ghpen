@@ -197,7 +197,7 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 		title=$(printf '%s' "$body" | sed -n 's/.*"title":"\([^"]*\)".*/\1/p')
 		echo '{"data":{"createIssue":{"issue":{"id":"I_acme_api_301","number":301,"title":"'"$title"'","url":"https://github.com/acme/api/issues/301"}}}}'
 		;;
-	AddComment | AddReview | CloseIssue | ReopenIssue | ClosePull | ReopenPull | MergePull | ReadyPull | Assign | Unassign)
+	AddComment | AddReview | CloseIssue | ReopenIssue | ClosePull | ReopenPull | MergePull | ReadyPull | Assign | Unassign | StartReview | AddThread | AddReply | DeletePending | SubmitReview | DiscardReview | ResolveThread | UnresolveThread | MarkViewed | UnmarkViewed)
 		case "${STANDIN_WRITE-}" in
 		lost)
 			echo 'gh: Post "https://api.github.com/graphql": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2

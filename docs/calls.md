@@ -18,7 +18,8 @@ an error are for the person and never hold a login: ghpen holds none.
 holds no key and never asks `gh` for one. The program runs `gh` with no shell, its arguments a list, and a
 GraphQL body on its stdin. Every question is a read, but for the writes below (`mark_read`, `done`,
 `mark_all_read`, `comment`, `review`, `close_issue`, `reopen_issue`, `close_pull`, `reopen_pull`,
-`ready_pull`, `merge_pull`, `assign_me`, `unassign_me`, `create_issue`): they are all that ghpen ever writes to
+`ready_pull`, `merge_pull`, `assign_me`, `unassign_me`, `create_issue`, `thread_add`, `thread_reply`,
+`pending_delete`, `thread_resolve`, `file_viewed`, `review_discard`): they are all that ghpen ever writes to
 GitHub, they go out through one door (`github/write.rs`), each is sent once and never again by itself,
 and a write whose answer was lost (`may-have-been-sent`) is not sent again either. A write that was made
 is kept as what the lists are to show of it, and put on every list that comes until GitHub's own says
@@ -88,7 +89,7 @@ beside them), `Waiting: review required, 1 check running` (what is waited for), 
 merge`, `Behind main: update the branch`, `Ready to merge`) and `tone` (`ok`, `warn` (a conflict), `wait`,
 `bad` or `dim`), `checks`, `review`, `files`, `filesTotal`, `additions`, `deletions`, `body`
 (Markdown, written by someone else: shown as text; at most 20000 characters, `bodyCut` says it was cut),
-`conversation`, `threads` and `resolved`, `canClose` (the person may close it) and `canReopen` (it is closed, not
+`conversation`, `threads` and `resolved`, `codeThreads`, `pending`, `canClose` (the person may close it) and `canReopen` (it is closed, not
 merged, and they may open it), `headOid` (the commit its branch is at: `merge_pull` takes it back) and `action`
 (left out where the pull request is over): `kind` (`merge` on an open one, `ready` on a draft), `enabled`,
 `why` (the words of a hint where it is not enabled: `Merging is blocked`, `This branch has conflicts that must
@@ -104,12 +105,27 @@ one), `url` and `says` (what an older status says of itself; it has no log). `re
 (`approved`, `changes`, `required`, or left out), `people` (each one's last review: `login`, `state`:
 `approved`, `changes`, `commented`, `dismissed`), `waiting` (whom a review is asked of and has not come
 from; the person is `you`) and `unresolved` (the conversations on the code that are not resolved). `files` are `path`, `status`,
-`additions`, `deletions` (at most 100). `conversation` is the comments and the reviews that say something,
+`additions`, `deletions` and `viewed` (the person marked it viewed on GitHub, and it has not changed since;
+at most 100). `conversation` is the comments and the reviews that say something,
 oldest first, the last 30 of them: `kind` (`comment` or `review`), `author`, `at`, `state` (a review's verdict),
 `body` (at most 4000 characters) and `cut`. `threads` are the conversations on the code that are not resolved
 (at most 100 are asked for), each by its first comment: `path`, `line` (left out where it has none), `outdated`
 (left out unless the code has changed since), `author`, `at`, `body` and `cut` (as above) and `replies` (how
-many answered it); `resolved` is how many conversations on the code are resolved.
+many answered it; the first comments of all of them together are held to 100000 bytes, and past that a
+conversation is told with no words and `cut`) and `id` (the conversation's, what `thread_reply` takes); `resolved` is how many conversations on
+the code are resolved. A conversation that has only the person's own comments waiting in their review is in none of
+these three, nor in `unresolved`.
+
+`codeThreads` are all the conversations on the lines of the files, resolved or not, for the diff, at most 100 asked
+for, and not the ones on a whole file: each `id`, `path`, `side` (`left`, the old file's line, or `right`), `line`
+(the last line of it; left out where the code it was on is gone), `startLine` and `startSide` (where it is on a
+span of lines), `outdated`, `resolved`, `canReply`, `canResolve`, `canUnresolve` (what the person may do), `total`
+(how many comments it has) and `comments` (at most 20, oldest first): `id`, `author`, `at`, `body` (at most 2000
+characters, `cut` says it was cut; the words of all the conversations together are held to 200000 bytes as a
+message carries them, and a comment that does not fit is left out, so `total` may be more than `comments`), `pending` (it waits in a review not
+yet submitted: only the person's own are seen) and `mine`. `pending` is the person's review that is not submitted
+yet (started here or on GitHub), left out where there is none: `id` (what `review` and `review_discard` take) and
+`count` (how many comments are in it: a review with none is there too).
 
 ### `issue`
 
@@ -155,9 +171,54 @@ Writes a comment on a pull request or an issue (`addComment`). Params: `id` (the
 ### `review`
 
 Writes a review of a pull request (`addPullRequestReview`). Params: `id` (the `nodeId` that `pull` told),
-`verdict` (`comment`, `approve` or `changes`: no other, and never a dismissal) and `body` (an approval may
-have none; a comment or a request for changes needs words; at most 65536 characters). Result:
+`verdict` (`comment`, `approve` or `changes`: no other, and never a dismissal), `body` (an approval may
+have none; a comment or a request for changes needs words; at most 65536 characters) and `pending` (the `id` of
+the person's pending review, as `pull` told it, where there is one: then that review is sent
+(`submitPullRequestReview`) with the verdict and the words, and the words may be none for any verdict, because
+the comments in it say something; GitHub refuses a pending review that has nothing in it and no words, and its
+words are told). Where `pending` is left out, a review is made and sent at once, and GitHub refuses it where
+the person has a pending review it was not told of: the page reads the pull request again. Result:
 `{ ok: true }`.
+
+### `thread_add`
+
+Writes a comment on a line, or on a span of lines, of a file of a pull request, in the person's pending review
+(`addPullRequestReviewThread`: GitHub starts the review where there is none). Params: `id` (the `nodeId` that
+`pull` told), `path` (a file of the pull request), `line` (1 or more, the last line of the span), `side`
+(`left`, a line of the old file, or `right`), `startLine` and `startSide` (where the comment is on a span of lines;
+both or neither) and `body` (not empty, at most 65536 characters). The path and the words go as GraphQL variables.
+Result: `{ ok: true }`. GitHub not taking it (the lines are not in the change) is `unavailable` with its words.
+
+### `thread_reply`
+
+Writes an answer to a conversation on the code, in the person's pending review (`addPullRequestReviewThreadReply`:
+GitHub sends an answer at once where the person has no pending review, so one is made first where `review` is left
+out: `addPullRequestReview` with no verdict, which holds nothing). Params: `id` (the `nodeId` that `pull` told),
+`thread` (a conversation's `id`), `review` (the `pending.id` that `pull` told, where it did) and `body` (as above).
+Result: `{ ok: true }`. Where the review was made and the answer was not, the empty pending review stays (`pull`
+tells it) and the words are not lost; nothing is sent again by the program.
+
+### `pending_delete`
+
+Takes one comment out of the person's pending review (`deletePullRequestReviewComment`). Params: `comment` (a
+comment's `id`, one that `pull` told as `pending` and `mine`: the program holds those it told, and a comment it
+did not tell is `bad-params`: this call never deletes what was sent). Result: `{ ok: true }`.
+
+### `review_discard`
+
+Throws away the person's pending review and every comment in it (`deletePullRequestReview`). Params: `review` (the
+`pending.id` that `pull` told). Result: `{ ok: true }`. GitHub does not delete a review that was sent.
+
+### `thread_resolve`
+
+Resolves a conversation on the code (`resolveReviewThread`), or opens it again (`unresolveReviewThread`). Params:
+`thread` (a conversation's `id`) and `resolved` (`true` resolves, `false` opens it again). Result: `{ ok: true }`.
+It is made at once: GitHub has no pending resolving.
+
+### `file_viewed`
+
+Marks a file of a pull request viewed (`markFileAsViewed`), or not (`unmarkFileAsViewed`). Params: `id` (the
+`nodeId` that `pull` told), `path` and `viewed` (`true` marks it). Result: `{ ok: true }`.
 
 ### `close_issue`, `reopen_issue`, `close_pull`, `reopen_pull`, `ready_pull`
 

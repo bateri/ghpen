@@ -16,7 +16,7 @@ use pencere_drive::headless::{Error, Headless, InProcess};
 
 use crate::github::exec::{Call, Gh};
 use crate::options;
-use crate::session::Session;
+use crate::session::{Session, WriteError};
 use crate::state::Paths;
 use crate::work::Setup;
 use crate::work::runner::{Ran, Runner};
@@ -220,6 +220,8 @@ pub(crate) struct Canned {
     lost_made: std::sync::atomic::AtomicBool,
     /// The look for an issue whose answer was lost does not come back.
     lookup_fails: std::sync::atomic::AtomicBool,
+    /// The person's review that is not sent yet, as GitHub holds it: its id and how many comments are in it.
+    desk: Mutex<Option<(String, u64)>>,
 }
 
 impl Canned {
@@ -238,7 +240,97 @@ impl Canned {
             created: Mutex::new(Vec::new()),
             lost_made: std::sync::atomic::AtomicBool::new(false),
             lookup_fails: std::sync::atomic::AtomicBool::new(false),
+            desk: Mutex::new(None),
         })
+    }
+
+    /// From now on the person has a review begun (on github.com, say) with `comments` in it.
+    pub(crate) fn begun(&self, comments: u64) {
+        *self.desk.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(("PRR_begun".to_owned(), comments));
+    }
+
+    /// The review begun, as `(id, comments)`.
+    pub(crate) fn desk(&self) -> Option<(String, u64)> {
+        self.desk
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// What the review desk does with a write of a pending review, as GitHub does it: the answer, or the
+    /// words it refuses with.
+    fn at_desk(&self, operation: &str, stdin: Option<&str>) -> Result<String, String> {
+        let body: serde_json::Value = stdin
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        let variable = |key: &str| {
+            body["variables"][key]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut desk = self.desk.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = "User can only have one pending review per pull request".to_owned();
+        let not_pending = "Could not resolve to a pending review".to_owned();
+        let made = r#"{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}"#;
+        match operation {
+            "AddReview" if desk.is_some() => Err(one),
+            "StartReview" => {
+                if desk.is_some() {
+                    return Err(one);
+                }
+                *desk = Some(("PRR_started".to_owned(), 0));
+                Ok(r#"{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_started","state":"PENDING"}}}}"#.to_owned())
+            }
+            "AddThread" => {
+                let count = desk.as_ref().map_or(0, |(_, count)| *count);
+                let id = desk
+                    .as_ref()
+                    .map_or_else(|| "PRR_started".to_owned(), |(id, _)| id.clone());
+                *desk = Some((id, count + 1));
+                Ok(made.to_owned())
+            }
+            "AddReply" => match desk.as_mut() {
+                Some((id, count)) if *id == variable("review") => {
+                    *count += 1;
+                    Ok(made.to_owned())
+                }
+                _ => Err(not_pending),
+            },
+            "DeletePending" => match desk.as_mut() {
+                Some((_, count)) => {
+                    *count = count.saturating_sub(1);
+                    Ok(made.to_owned())
+                }
+                None => Err(not_pending),
+            },
+            "SubmitReview" | "DiscardReview" => match desk.as_ref() {
+                Some((id, _)) if *id == variable("review") => {
+                    *desk = None;
+                    Ok(made.to_owned())
+                }
+                _ => Err(not_pending),
+            },
+            _ => Ok(made.to_owned()),
+        }
+    }
+
+    /// The pull request as GitHub says it, with the review begun in it where there is one.
+    fn with_desk(&self, text: String) -> String {
+        let Some((id, count)) = self.desk() else {
+            return text;
+        };
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return text;
+        };
+        if let Some(pull) = value["data"]["repository"]["pullRequest"].as_object_mut() {
+            pull.insert(
+                "pending".to_owned(),
+                serde_json::json!({ "nodes": [{ "id": id, "comments": { "totalCount": count } }] }),
+            );
+        }
+        value.to_string()
     }
 
     /// From now on a new issue whose answer is lost was made all the same.
@@ -643,7 +735,10 @@ impl Gh for Canned {
                 "SearchPulls" => SEARCH_PULLS,
                 "SearchIssues" => SEARCH_ISSUES,
                 "AddComment" | "AddReview" | "CloseIssue" | "ReopenIssue" | "ClosePull"
-                | "ReopenPull" | "MergePull" | "ReadyPull" | "Assign" | "Unassign" => {
+                | "ReopenPull" | "MergePull" | "ReadyPull" | "Assign" | "Unassign"
+                | "StartReview" | "AddThread" | "AddReply" | "DeletePending" | "SubmitReview"
+                | "DiscardReview" | "ResolveThread" | "UnresolveThread" | "MarkViewed"
+                | "UnmarkViewed" => {
                     let writes = *self.writes.lock().unwrap_or_else(PoisonError::into_inner);
                     let writes = match (writes, operation.as_str()) {
                         (Writes::ClosingRefused, "CloseIssue") => Writes::Refused,
@@ -652,12 +747,19 @@ impl Gh for Canned {
                     };
                     return match writes {
                         Writes::Made | Writes::ClosingRefused => {
-                            self.remember(&args, call.stdin);
-                            ran(
-                                true,
-                                r#"{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}"#,
-                                "",
-                            )
+                            match self.at_desk(&operation, call.stdin) {
+                                Ok(answer) => {
+                                    self.remember(&args, call.stdin);
+                                    ran(true, &answer, "")
+                                }
+                                Err(why) => ran(
+                                    false,
+                                    &format!(
+                                        r#"{{"data":null,"errors":[{{"type":"UNPROCESSABLE","message":"{why}"}}]}}"#
+                                    ),
+                                    &format!("gh: {why}\n"),
+                                ),
+                            }
                         }
                         Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
                         Writes::Refused => ran(
@@ -815,7 +917,7 @@ impl Gh for Canned {
                         return ran(true, &text, "");
                     }
                     return match Self::item(call, folder, ending) {
-                        Some(text) => ran(true, &self.now(&text), ""),
+                        Some(text) => ran(true, &self.with_desk(self.now(&text)), ""),
                         None => ran(
                             true,
                             r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}"#,
@@ -2423,6 +2525,226 @@ fn escape_leaves_the_review_words_and_the_form_with_the_words_kept_for_the_pull_
     assert_eq!(gh.times("AddReview"), 0);
 }
 
+/// #235 of the Inbox open in the panel, with a review begun and not sent (`comments` in it) where it is told.
+fn open_235_begun(comments: Option<u64>) -> (Arc<Canned>, Arc<Session>, Page) {
+    let gh = Canned::new(Mode::Fine);
+    if let Some(count) = comments {
+        gh.begun(count);
+    }
+    let session = session_over(&gh, true, &Panes::new());
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    page.press("3").expect("3");
+    page.wait_for(WITHIN, |page| page.says(AUDIT))
+        .unwrap_or_else(|why| panic!("the inbox: {why:?}: {}", said(&page)));
+    open_panel(&mut page, AUDIT, "Waiting for");
+    (gh, session, page)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_begun_on_github_is_counted_and_submit_sends_it_once_by_its_id() {
+    let (gh, _session, mut page) = open_235_begun(Some(2));
+    // The head of the panel says how many comments wait, and the form says it and may throw them away.
+    assert!(page.says("pending comments"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("pending comments in your review"))
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    assert!(pressable(&page, "review-discard"), "{}", said(&page));
+    // The comments in it say something: Submit review needs no words, whichever the verdict.
+    assert!(pressable(&page, "review-send"), "{}", said(&page));
+    page.press("right").expect("right");
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("it can be sent with a request for changes and no words");
+    page.press("left").expect("left");
+    page.press("left").expect("left");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("SubmitReview") == 1)
+        .unwrap_or_else(|why| panic!("the review is sent: {why:?}: {}", said(&page)));
+    // (The review that waits is sent: a review made at once is what GitHub refuses where one waits.)
+    assert_eq!(gh.times("AddReview"), 0);
+    let sent = sent_variables(&gh, "SubmitReview", 0);
+    assert_eq!(sent["review"], "PRR_begun");
+    assert_eq!(sent["event"], "COMMENT");
+    assert!(sent["body"].is_null(), "{sent}");
+    page.wait_for(WITHIN, |page| {
+        !page.says("pending comments") && !page.says("Same as: gh pr review")
+    })
+    .unwrap_or_else(|why| panic!("back on the pull request: {why:?}: {}", said(&page)));
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("SubmitReview"), 1);
+    assert!(gh.desk().is_none());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_begun_where_the_page_was_not_told_is_refused_in_githubs_words_and_then_sent_as_it_is() {
+    let (gh, _session, mut page) = open_235_begun(None);
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Same as: gh pr review"))
+        .expect("the form");
+    let editor = compose_editor("review:acme/api#235");
+    page.press("tab").expect("tab");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .expect("the words");
+    page.type_text("Looks right to me").expect("the words");
+    // A review was begun on github.com after the page read the pull request.
+    gh.begun(1);
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("it can be sent");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("only have one pending review"))
+        .unwrap_or_else(|why| panic!("GitHub's words: {why:?}: {}", said(&page)));
+    // The program did not turn it into another write: one `AddReview`, and no `SubmitReview`.
+    assert_eq!(gh.times("AddReview"), 1);
+    assert_eq!(gh.times("SubmitReview"), 0);
+    // The pull request is read again, the form is told of the review, and the words are still there.
+    page.wait_for(WITHIN, |page| page.says("pending comment in your review"))
+        .unwrap_or_else(|why| panic!("the form is told: {why:?}: {}", said(&page)));
+    assert_eq!(
+        page.editor_text(&editor).as_deref(),
+        Some("Looks right to me")
+    );
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("SubmitReview") == 1)
+        .unwrap_or_else(|why| panic!("sent as it is: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "SubmitReview", 0);
+    assert_eq!(sent["review"], "PRR_begun");
+    assert_eq!(sent["body"], "Looks right to me");
+    assert_eq!(gh.times("AddReview"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn discard_review_asks_and_throws_the_review_away_once_or_not_at_all() {
+    let (gh, _session, mut page) = open_235_begun(Some(3));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| pressable(page, "review-discard"))
+        .expect("the form");
+    // The key does it while the words do not have the keyboard.
+    page.press("mod+backspace").expect("command and backspace");
+    page.wait_for(WITHIN, |page| page.says("Discard your review?"))
+        .unwrap_or_else(|why| panic!("it asks: {why:?}: {}", said(&page)));
+    assert!(page.says("3 comments are in it"), "{}", said(&page));
+    assert_eq!(gh.times("DiscardReview"), 0);
+    // No: nothing is sent and the review stays.
+    page.click("ask-dialog1/action/cancel").expect("Cancel");
+    page.wait_for(WITHIN, |page| !page.says("Discard your review?"))
+        .expect("the question is gone");
+    assert_eq!(gh.times("DiscardReview"), 0);
+    assert!(gh.desk().is_some());
+    // Yes, with the pointer: one write, the form is closed and the pull request is told again.
+    page.click("review-discard").expect("Discard review");
+    page.wait_for(WITHIN, |page| page.says("Discard your review?"))
+        .expect("it asks");
+    page.click("ask-dialog2/action/yes")
+        .expect("Discard review");
+    page.wait_for(WITHIN, |_| gh.times("DiscardReview") == 1)
+        .unwrap_or_else(|why| panic!("thrown away: {why:?}: {}", said(&page)));
+    assert_eq!(
+        sent_variables(&gh, "DiscardReview", 0)["review"],
+        "PRR_begun"
+    );
+    page.wait_for(WITHIN, |page| {
+        !page.says("Same as: gh pr review") && !page.says("pending comments")
+    })
+    .unwrap_or_else(|why| panic!("the form is gone: {why:?}: {}", said(&page)));
+    assert!(gh.desk().is_none());
+    page.advance(0.6).expect("a moment");
+    assert_eq!(gh.times("DiscardReview"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_begun_and_empty_is_sent_and_thrown_away_all_the_same() {
+    let (gh, _session, mut page) = open_235_begun(Some(0));
+    // No comment waits, so the head says nothing, but the form has the review: Discard review is there.
+    assert!(!page.says("pending comment"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| pressable(page, "review-discard"))
+        .unwrap_or_else(|why| panic!("Discard review: {why:?}: {}", said(&page)));
+    // (A comment of no words and no comments in it is nothing to send.)
+    assert!(!pressable(&page, "review-send"), "{}", said(&page));
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("an approval may have no words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("SubmitReview") == 1)
+        .unwrap_or_else(|why| panic!("sent: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("AddReview"), 0);
+    assert_eq!(sent_variables(&gh, "SubmitReview", 0)["event"], "APPROVE");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn on_your_own_pull_request_review_is_pressed_and_takes_a_comment_alone() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    assert!(pressable(&page, "panel-review"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #231"))
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    // Approve and Request changes are dim, and neither the arrows nor the pointer choose them.
+    assert!(
+        !pressable(&page, "review-verdict:approve") && !pressable(&page, "review-verdict:changes"),
+        "{}",
+        said(&page)
+    );
+    assert!(pressable(&page, "review-verdict:comment") || page.says("Comment"));
+    page.press("right").expect("right");
+    page.press("right").expect("right");
+    page.advance(0.3).expect("a moment");
+    assert!(page.says("--comment"), "{}", said(&page));
+    assert!(!page.says("--approve") && !page.says("--request-changes"));
+    let editor = compose_editor("review:acme/api#231");
+    page.press("tab").expect("tab");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .expect("the words");
+    page.type_text("Notes to myself").expect("the words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddReview") == 1)
+        .unwrap_or_else(|why| panic!("the comment: {why:?}: {}", said(&page)));
+    let sent = sent_variables(&gh, "AddReview", 0);
+    assert_eq!(sent["event"], "COMMENT");
+    assert_eq!(sent["body"], "Notes to myself");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_place_of_pending_comments_in_the_head_of_the_panel_does_not_move_as_the_number_comes_and_goes()
+ {
+    // The narrowest panel, where the head has the least room.
+    let measure = |comments: Option<u64>, count: bool| {
+        let gh = Canned::new(Mode::Fine);
+        if let Some(n) = comments {
+            gh.begun(n);
+        }
+        let session = session_over(&gh, true, &Panes::new());
+        let mut page = open(&session, MID, None, "Needs you").expect("the page opens");
+        page.press("3").expect("3");
+        page.wait_for(WITHIN, |page| page.says(AUDIT))
+            .expect("the inbox");
+        open_panel(&mut page, AUDIT, "Waiting for");
+        assert_eq!(page.says("pending comment"), count, "{}", said(&page));
+        let slot = page.bounds("panel-pending").expect("its place");
+        let close = page
+            .bounds("close-slot")
+            .or_else(|| page.bounds("panel-close"));
+        (slot, close, said(&page))
+    };
+    let (none, _, _) = measure(None, false);
+    let (one, _, _) = measure(Some(1), true);
+    let (many, _, _) = measure(Some(99), true);
+    for other in [one, many] {
+        assert_eq!(
+            (none.x, none.y, none.w, none.h),
+            (other.x, other.y, other.w, other.h)
+        );
+    }
+    // And it is inside the panel: not pushed beyond its right edge.
+    assert!(none.x + none.w <= MID.0, "{none:?}");
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn an_approval_with_no_words_is_sent_with_none_and_never_as_a_dismissal() {
@@ -2556,6 +2878,60 @@ fn open_issue_224() -> (Arc<Canned>, Arc<Session>, Page) {
 fn sent_variables(gh: &Canned, name: &str, at: usize) -> serde_json::Value {
     let body: serde_json::Value = serde_json::from_str(&gh.bodies(name)[at]).expect("a JSON body");
     body["variables"].clone()
+}
+
+#[test]
+fn an_answer_begins_a_review_first_where_none_waits_and_each_of_the_two_writes_is_made_once() {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_over(&gh, false, &Panes::new());
+    session
+        .reply("PR_acme_api_235", "PRRT_a", None, "Done.")
+        .expect("it is made");
+    assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (1, 1));
+    let reply = sent_variables(&gh, "AddReply", 0);
+    // The answer is in the review that was begun: GitHub would send it at once otherwise.
+    assert_eq!(reply["review"], "PRR_started");
+    assert_eq!(reply["thread"], "PRRT_a");
+    assert_eq!(gh.desk(), Some(("PRR_started".to_owned(), 1)));
+    // Where one waits the answer goes into it, and none is begun.
+    session
+        .reply("PR_acme_api_235", "PRRT_a", Some("PRR_started"), "More.")
+        .expect("it is made");
+    assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (1, 2));
+    assert_eq!(gh.desk(), Some(("PRR_started".to_owned(), 2)));
+}
+
+#[test]
+fn an_answer_that_cannot_be_sent_begins_no_review_and_a_beginning_that_is_lost_sends_no_answer() {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_over(&gh, false, &Panes::new());
+    assert!(matches!(
+        session.reply("PR_acme_api_235", "PRRT_a", None, "  "),
+        Err(WriteError::Bad(_))
+    ));
+    assert!(matches!(
+        session.reply("PR_acme_api_235", "bad id", None, "x"),
+        Err(WriteError::Bad(_))
+    ));
+    assert_eq!(gh.times("StartReview"), 0);
+    // The answer of the beginning is lost: nothing says whether the review is there, so no answer is
+    // sent after it, and the beginning is not sent again.
+    gh.set_writes(Writes::Lost);
+    assert!(matches!(
+        session.reply("PR_acme_api_235", "PRRT_a", None, "x"),
+        Err(WriteError::Lost(_))
+    ));
+    assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (1, 0));
+    // GitHub refuses a second review: its words are told, and the answer is not sent.
+    let gh = Canned::new(Mode::Fine);
+    gh.begun(1);
+    let session = session_over(&gh, false, &Panes::new());
+    let Err(WriteError::Refused(why)) = session.reply("PR_acme_api_235", "PRRT_a", None, "x")
+    else {
+        panic!("a second review is refused");
+    };
+    assert!(why.contains("only have one pending review"), "{why}");
+    assert_eq!((gh.times("StartReview"), gh.times("AddReply")), (1, 0));
 }
 
 #[test]
@@ -3129,7 +3505,7 @@ fn the_menu_of_tasks_has_every_task_and_the_ones_that_do_not_apply_say_why() {
     bench.page.click("work-task").expect("the task is pressed");
     bench
         .page
-        .wait_for(WITHIN, |page| page.says("You opened this pull request"))
+        .wait_for(WITHIN, |page| page.says("No check failed"))
         .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&bench.page)));
     for words in [
         "Fix the failing checks",
@@ -3152,7 +3528,7 @@ fn the_menu_of_tasks_has_every_task_and_the_ones_that_do_not_apply_say_why() {
     bench
         .page
         .wait_for(WITHIN, |page| {
-            !page.says("You opened this pull request") && page.says("Continue the work")
+            !page.says("No check failed") && page.says("Continue the work")
         })
         .unwrap_or_else(|why| panic!("the task is chosen: {why:?}: {}", said(&bench.page)));
     bench.page.press("mod+enter").expect("command and enter");

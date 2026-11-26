@@ -12,6 +12,9 @@ local SIZE = {
 	-- The room Work on has at the start of the top row of a pull request, where it is not: Review stands
 	-- where it will stand when it comes.
 	work_slot = 104,
+	-- The room of "99 pending comments" in the head of a pull request (the number is the only thing that
+	-- changes in it).
+	pending = 140,
 	-- The width of New issue's button at the end of the head (its words, a space and its key).
 	new_button = 128,
 	-- The labels of the form of a new issue.

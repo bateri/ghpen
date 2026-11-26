@@ -558,11 +558,12 @@ local function buttons(info, detail)
 		row:child(b.div():w(SIZE.work_slot):no_shrink())
 	end
 	if info.kind == "pull" and act.review_form ~= nil then
-		local mine = detail ~= nil and detail.mine == true
 		row:child(kit.button("panel-review", "Review", {
 			suffix = commands.label("review"),
-			disabled = mine or detail == nil,
-			tip = mine and "You opened this pull request" or "Say what you think of it",
+			disabled = detail == nil,
+			tip = detail == nil and "Asking GitHub"
+				or detail.mine == true and "Comment on your own pull request: GitHub takes a comment alone"
+				or "Say what you think of it",
 		}))
 	end
 	row:child(b.spacer())
@@ -606,12 +607,28 @@ local function agent_line(info)
 	return line
 end
 
+-- How many comments wait in the person's review, in a place of its own width (so that nothing beside it
+-- moves as the number comes and goes); empty while none waits.
+local function pending_slot(detail)
+	local slot = b.div():id("panel-pending"):row():items_center():justify_end():gap(4):w(SIZE.pending):h(16):no_shrink()
+	local pending = detail ~= nil and detail.pending or nil
+	if pending ~= nil and pending.count > 0 then
+		slot:child(b.text(tostring(pending.count)):text_size(SIZE.small):weight(700):color("accent"):no_shrink())
+		slot:child(b.text(pending.count == 1 and "pending comment" or "pending comments"):text_size(SIZE.small):color("dim"):no_shrink())
+		slot:tip("They wait in your review until you submit it: Review, " .. (commands.label("review") or "V"))
+	end
+	return slot
+end
+
 local function top(info, entry, detail)
 	local box = b.div():col():no_shrink():pt(SIZE.head_top):px(SIZE.pad):pb(14)
 	box:child(buttons(info, detail))
 	local ref = b.div():row():items_center():gap(8):mt(14):no_shrink()
 	ref:child(b.text(info.number ~= nil and (info.repo .. " #" .. info.number) or info.repo):color("dim"):truncate():min_w(0))
 	ref:child(b.spacer())
+	if info.kind == "pull" then
+		ref:child(pending_slot(detail))
+	end
 	if info.kind == "pull" or info.kind == "issue" then
 		ref:child(words.pill(info.kind, detail ~= nil and detail.state or info.state))
 	elseif info.kind == "discussion" and detail ~= nil then

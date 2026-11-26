@@ -7,6 +7,7 @@ local kit = require("../lib/kit")
 local feel = require("./feel")
 local commands = require("./commands")
 local compose = require("./compose")
+local finish = require("./finish")
 
 local b, u, SIZE, act = kit.b, kit.u, kit.SIZE, kit.act
 
@@ -42,8 +43,23 @@ local function slot_of(id)
 	return "review:" .. id
 end
 
+-- The review the person has begun and not sent (`pull`'s `pending`), or nil.
+local function pending_of(detail)
+	return detail ~= nil and detail.pending or nil
+end
+
+-- Whether GitHub takes only a comment from the person: it is their own pull request.
+local function own(detail)
+	return detail ~= nil and detail.mine == true
+end
+
 local function verdict_of(id)
 	return R.verdicts[id] or "comment"
+end
+
+-- The verdicts the person may choose: all three, and on their own pull request the comment alone.
+local function allowed(id, detail)
+	return id == "comment" or not own(detail)
 end
 
 local function find(id)
@@ -57,7 +73,7 @@ end
 
 -- Opens the form for the pull request `info` (what the panel has open). The reply.
 function review.open(info, detail)
-	if info == nil or info.kind ~= "pull" or detail == nil or detail.mine == true then
+	if info == nil or info.kind ~= "pull" or detail == nil then
 		return true
 	end
 	R.open = review.of(info)
@@ -70,7 +86,7 @@ function review.close()
 end
 
 -- Chooses the verdict that is `way` (1, -1) from the one chosen, as far as there are some.
-function review.choose(way)
+function review.choose(way, detail)
 	if R.open == nil then
 		return nil
 	end
@@ -81,17 +97,21 @@ function review.choose(way)
 		end
 	end
 	local to = math.min(math.max(at + way, 1), #VERDICTS)
-	R.verdicts[R.open] = VERDICTS[to].id
+	if allowed(VERDICTS[to].id, detail) then
+		R.verdicts[R.open] = VERDICTS[to].id
+	end
 	return true
 end
 
--- Whether Submit review can be pressed: an approval may have no words, the others need some.
-function review.sendable()
+-- Whether Submit review can be pressed: an approval may have no words, the others need some, unless the
+-- review has comments in it (they say something).
+function review.sendable(detail)
 	local id = R.open
 	if id == nil or R.sending[id] then
 		return false
 	end
-	if verdict_of(id) == "approve" then
+	local pending = pending_of(detail)
+	if verdict_of(id) == "approve" or (pending ~= nil and pending.count > 0) then
 		return compose.words(slot_of(id)) == "" or compose.filled(slot_of(id))
 	end
 	return compose.filled(slot_of(id))
@@ -108,14 +128,23 @@ end
 -- Sends the review. They stay where they are until GitHub says it has them. The reply.
 function review.send(detail)
 	local id = R.open
-	if id == nil or detail == nil or detail.nodeId == nil or not review.sendable() then
+	if id == nil or detail == nil or detail.nodeId == nil or not review.sendable(detail) then
 		return true
 	end
 	local slot = slot_of(id)
 	local words = compose.words(slot)
 	local verdict = verdict_of(id)
+	if not allowed(verdict, detail) then
+		return true
+	end
+	local pending = pending_of(detail)
 	R.sending[id], R.problems[id] = true, nil
-	kit.call("review", { id = detail.nodeId, verdict = verdict, body = words }, function(_, err)
+	kit.call("review", {
+		id = detail.nodeId,
+		verdict = verdict,
+		body = words,
+		pending = pending ~= nil and pending.id or nil,
+	}, function(_, err)
 		R.sending[id] = nil
 		if err then
 			if err.code == "may-have-been-sent" then
@@ -125,6 +154,8 @@ function review.send(detail)
 				act.panel_refresh()
 			else
 				R.problems[id] = err.message or err.code
+				-- (What GitHub says of a review begun elsewhere is read again, so that the form is told of it.)
+				act.panel_refresh()
 			end
 			kit.gather(feel.refused())
 			return true
@@ -144,17 +175,71 @@ function review.send(detail)
 	return true
 end
 
+-- Throws away the review that was begun, with every comment in it, once the person has said yes.
+local function discard(detail)
+	local id = R.open
+	local pending = pending_of(detail)
+	if id == nil or pending == nil or R.sending[id] then
+		return true
+	end
+	R.sending[id], R.problems[id] = true, nil
+	kit.call("review_discard", { review = pending.id }, function(_, err)
+		R.sending[id] = nil
+		if err then
+			R.problems[id] = err.message or err.code
+			act.panel_refresh()
+			kit.gather(feel.refused())
+			return true
+		end
+		compose.reset(slot_of(id))
+		R.verdicts[id], R.problems[id] = nil, nil
+		if R.open == id then
+			R.open = nil
+		end
+		kit.toast("Review discarded", "ok")
+		act.panel_refresh()
+		return u:focus(nil)
+	end)
+	return true
+end
+
+-- Asks, then throws the review away: what is in it was seen by no one and cannot be had again.
+function review.discard(detail)
+	local pending = pending_of(detail)
+	if R.open == nil or pending == nil or R.sending[R.open] then
+		return true
+	end
+	local n = pending.count
+	return finish.ask(
+		"Discard your review?",
+		n > 0 and (n .. (n == 1 and " comment is" or " comments are") .. " in it, and nobody has seen them. They cannot be had again.")
+			or "Nothing is in it.",
+		"Discard review",
+		function()
+			discard(detail)
+		end
+	)
+end
+
+-- Whether Discard review can be done: the form is open and the person has a review begun.
+function review.discardable(detail)
+	return R.open ~= nil and pending_of(detail) ~= nil and not R.sending[R.open]
+end
+
 -- Tab, which the form takes whoever holds the keyboard (the library would take it to any control of the
 -- page): the words, Submit review where it can be pressed, Cancel, and round again. A reply, or nil.
-function review.tab(event)
+function review.tab(event, detail)
 	local mods = event.mods or {}
 	if R.open == nil or event.key ~= "tab" or mods.command or mods.control or mods.alt then
 		return nil
 	end
 	local slot = slot_of(R.open)
 	local names = { compose.field(slot) }
-	if review.sendable() then
+	if review.sendable(detail) then
 		names[#names + 1] = "review-send"
+	end
+	if review.discardable(detail) then
+		names[#names + 1] = "review-discard"
 	end
 	names[#names + 1] = "review-cancel"
 	local now = compose.typing(slot) and names[1] or u:target()
@@ -171,7 +256,7 @@ end
 -- The keys of the form while it is open: Esc takes the keyboard from the words, or closes the form;
 -- the arrows choose the verdict where the words do not have the keyboard; Tab goes to the words and on
 -- to Submit review. A reply, or nil.
-function review.key(event)
+function review.key(event, detail)
 	if R.open == nil then
 		return nil
 	end
@@ -179,15 +264,15 @@ function review.key(event)
 	local plain = not (mods.command or mods.control or mods.alt or mods.shift)
 	local slot = slot_of(R.open)
 	if compose.typing(slot) then
-		local typed = compose.key(event, review.sendable() and "review-send" or nil)
+		local typed = compose.key(event, review.sendable(detail) and "review-send" or nil)
 		return typed
 	end
 	if event.key == "escape" and plain then
 		return review.close()
 	elseif plain and event.key == "left" then
-		return review.choose(-1)
+		return review.choose(-1, detail)
 	elseif plain and event.key == "right" then
-		return review.choose(1)
+		return review.choose(1, detail)
 	elseif plain and (event.key == "up" or event.key == "down" or event.key == "j" or event.key == "k") then
 		-- (The pull request stays: the list does not move under the form.)
 		return true
@@ -201,10 +286,14 @@ function review.press(id, detail)
 		return review.close()
 	elseif id == "review-send" then
 		return review.send(detail)
+	elseif id == "review-discard" then
+		return review.discard(detail)
 	end
 	local verdict = string.match(id, "^review%-verdict:(%a+)$")
 	if verdict ~= nil and R.open ~= nil then
-		R.verdicts[R.open] = find(verdict).id
+		if allowed(find(verdict).id, detail) then
+			R.verdicts[R.open] = find(verdict).id
+		end
 		return true
 	end
 	return nil
@@ -212,7 +301,9 @@ end
 
 -- --- Drawing -----------------------------------------------------------------------------------------
 
-local function segments(chosen)
+local OWN_WHY = "You opened it: GitHub takes a comment alone"
+
+local function segments(chosen, detail)
 	local t = u.theme
 	local row = b.div()
 		:row()
@@ -226,24 +317,30 @@ local function segments(chosen)
 		:label("What the review says")
 	for _, each in VERDICTS do
 		local id = "review-verdict:" .. each.id
-		kit.buttons[id] = true
+		local may = allowed(each.id, detail)
+		if may then
+			kit.buttons[id] = true
+		end
 		local on = each.id == chosen
-		local over = u:hovered(id)
-		row:child(
-			b.div()
-				:row()
-				:items_center()
-				:justify_center()
-				:h(28)
-				:px(14)
-				:rounded(t.radius.control)
-				:no_shrink()
-				:press(id)
-				:role("radio")
-				:label(each.name)
-				:bg(on and t.control_press or over and t.control_hover or nil)
-				:child(b.text(each.name):weight(on and 700 or 500):color(on and t.ink or "dim"))
-		)
+		local over = may and u:hovered(id)
+		local part = b.div()
+			:row()
+			:items_center()
+			:justify_center()
+			:h(28)
+			:px(14)
+			:rounded(t.radius.control)
+			:no_shrink()
+			:role("radio")
+			:label(each.name)
+			:bg(on and t.control_press or over and t.control_hover or nil)
+			:child(b.text(each.name):weight(on and 700 or 500):color(on and t.ink or "dim"))
+		if may then
+			part:press(id)
+		else
+			part:opacity(0.45):tip(OWN_WHY)
+		end
+		row:child(part)
 	end
 	return row
 end
@@ -256,6 +353,7 @@ function review.view(info, detail)
 	local chosen = verdict_of(id)
 	local kind = find(chosen)
 	local sending = R.sending[id] == true
+	local pending = pending_of(detail)
 	local head = b.div():col():no_shrink():pt(SIZE.head_top):px(SIZE.pad):pb(14)
 	head:child(
 		b.div()
@@ -269,10 +367,30 @@ function review.view(info, detail)
 	)
 	head:child(b.text(detail ~= nil and detail.title or info.title):color("dim"):truncate():min_w(0):mt(10))
 	local form = b.div():col():gap(14):pt(14):px(SIZE.pad):pb(SIZE.pad):no_shrink()
+	-- What waits in the review: how many comments, and the way to throw it away.
+	if pending ~= nil then
+		local n = pending.count
+		form:child(
+			b.div()
+				:row()
+				:items_center()
+				:gap(9)
+				:h(28)
+				:no_shrink()
+				:child(b.text(n > 0 and tostring(n) or "No"):weight(700):color("accent"):no_shrink())
+				:child(b.text((n == 1 and "pending comment" or "pending comments") .. " in your review"):truncate():min_w(0))
+				:child(b.spacer())
+				:child(kit.button("review-discard", "Discard review", {
+					small = true,
+					suffix = commands.label("review_discard"),
+					tip = "Delete the review and its comments: nobody has seen them (it asks first)",
+				}))
+		)
+	end
 	-- (In a row of its own, so that it is as wide as its words and not as the form.)
-	form:child(b.div():row():no_shrink():child(segments(chosen)))
+	form:child(b.div():row():no_shrink():child(segments(chosen, detail)))
 	form:child(compose.view(slot, { hint = kind.hint, label = "Review", sending = sending, height = 150 }))
-	local ready = review.sendable()
+	local ready = review.sendable(detail)
 	local actions = b.div():row():items_start():gap(12):no_shrink()
 	local problem = R.problems[id]
 	local said = b.spacer()
@@ -286,30 +404,37 @@ function review.view(info, detail)
 		disabled = not ready,
 		busy = sending,
 		suffix = commands.label("review_send"),
-		tip = ready and "Send the review to GitHub" or why_not(),
+		tip = ready
+				and (pending ~= nil and pending.count > 0
+					and string.format("Sends the review and its %d comment%s: one notification", pending.count, pending.count == 1 and "" or "s")
+					or "Send the review to GitHub")
+			or why_not(),
 	}))
 	actions:child(said)
 	form:child(actions)
-	-- What the same review is as a command: the person who would rather type it sees how.
-	form:child(
-		b.div():row():no_shrink():child(
-			b.div()
-				:row()
-				:items_center()
-				:no_shrink()
-				:px(10)
-				:h(28)
-				:rounded(u.theme.radius.control)
-				:border(1, u.theme.line)
-				:child(
-					b.text(string.format("Same as: gh pr review %d -R %s %s", info.number, info.repo, kind.flag))
-						:text_size(SIZE.small)
-						:color("dim")
-						:truncate()
-						:min_w(0)
-				)
+	-- What the same review is as a command: the person who would rather type it sees how (not where one was
+	-- begun and has comments in it: `gh pr review` sends no review that waits).
+	if pending == nil then
+		form:child(
+			b.div():row():no_shrink():child(
+				b.div()
+					:row()
+					:items_center()
+					:no_shrink()
+					:px(10)
+					:h(28)
+					:rounded(u.theme.radius.control)
+					:border(1, u.theme.line)
+					:child(
+						b.text(string.format("Same as: gh pr review %d -R %s %s", info.number, info.repo, kind.flag))
+							:text_size(SIZE.small)
+							:color("dim")
+							:truncate()
+							:min_w(0)
+					)
+			)
 		)
-	)
+	end
 	local box = b.div():col():grow(1):min_w(0):min_h(0)
 	box:child(head)
 	box:child(b.div():h(1):bg(b.alpha("foreground", 0.18)):no_shrink())

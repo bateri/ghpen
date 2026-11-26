@@ -68,3 +68,12 @@
   edge beside the list; a sound plays when GitHub did not take a write and when an agent stops.
 - **A line of light along the top** while the lists are asked for again.
 - **`ghpen --text`** prints the lists in a terminal that shows no views.
+- **A review that waits.** A review you began and did not send, here or on github.com, is counted at the top of
+  the pull request ("2 pending comments") and in the review form, which has Discard review (`⌘⌫`, it asks first)
+  and sends it with Submit review. Review is pressed on your own pull request too, where GitHub takes a comment
+  alone: Approve and Request changes are dim and say why.
+
+### Fixed
+
+- **Submit review with a review already begun on GitHub.** It was refused ("User can only have one pending review
+  per pull request"); it now sends the review that waits.

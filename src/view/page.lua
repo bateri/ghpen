@@ -85,13 +85,12 @@ commands.when.pulled = function()
 	local info = panel.info()
 	return commands.when.detailed() and info ~= nil and info.kind == "pull"
 end
--- A pull request that was not opened by the person, whose review is not being written.
+-- A pull request, whose review is not being written (the person's own too: GitHub takes a comment of them).
 commands.when.reviewable = function()
 	local info, detail = panel.info(), panel.detail()
 	return commands.when.detailed()
 		and info.kind == "pull"
 		and detail ~= nil
-		and not detail.mine
 		and not review.is_open()
 		and not work.is_open()
 end
@@ -115,8 +114,13 @@ commands.when.agent_at_work = function()
 		and not work.is_open()
 		and work.agent_of(panel.agent_ref()) ~= nil
 end
+-- A review the person has begun is open in its form and the words do not have the keyboard (where they do,
+-- the editor's own key is the editor's): Discard review.
+commands.when.idle_discarding = function()
+	return S.screen == "list" and not modal() and review.discardable(panel.detail()) and not compose.typing()
+end
 commands.when.reviewing = function()
-	return S.screen == "list" and not modal() and review.is_open() and review.sendable()
+	return S.screen == "list" and not modal() and review.is_open() and review.sendable(panel.detail())
 end
 commands.when.commentable = function()
 	local info, detail = panel.info(), panel.detail()
@@ -330,6 +334,8 @@ local function command(id)
 		return act.review_form()
 	elseif id == "review_send" then
 		return review.send(panel.detail())
+	elseif id == "review_discard" then
+		return review.discard(panel.detail())
 	elseif id == "work" then
 		return act.work_form()
 	elseif id == "work_start" then
@@ -781,7 +787,7 @@ local function key(event)
 	end
 	-- The review form takes Esc, Tab and the arrows, and the list's keys are not its own.
 	if review.is_open() then
-		return review.key(event)
+		return review.key(event, panel.detail())
 	end
 	if work.is_open() then
 		return work.key(event, panel.info())
@@ -867,7 +873,7 @@ local function handle(event)
 	compose.keep()
 	-- The review form takes Tab before the library takes it to any control of the page.
 	if kind == "key" and S.screen == "list" and review.is_open() and not modal() then
-		local stepped = review.tab(event)
+		local stepped = review.tab(event, panel.detail())
 		if stepped ~= nil then
 			return kit.take(stepped)
 		end

@@ -6,9 +6,11 @@ use serde_json::{Value, json};
 
 use super::{Client, Problem, validate};
 use crate::model::detail::{
-    ActionFacts, BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, DiscussionDetail,
-    ENTRIES_MOST, Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person,
-    PullDetail, Related, ReviewDetail, ThreadRow, cut, merge_line, pull_action,
+    ActionFacts, BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, CodeThread,
+    DiscussionDetail, ENTRIES_MOST, Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts,
+    Pending, Person, PullDetail, Related, ReviewDetail, TALK_BYTES_MOST, TALK_COMMENT_MOST,
+    TALK_COMMENTS_MOST, THREADS_BYTES_MOST, TalkComment, ThreadRow, cut, merge_line, pull_action,
+    told,
 };
 use crate::work::handoff::Thread;
 
@@ -20,14 +22,16 @@ viewerCanClose viewerCanReopen \
 authorAssociation author { login } \
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } } \
 latestReviews(first: 20) { nodes { state author { login } } } \
-reviewThreads(first: 100) { nodes { isResolved isOutdated path line \
-comments(first: 1) { totalCount nodes { author { login } createdAt body } } } } \
+reviewThreads(first: 100) { nodes { id isResolved isOutdated path line startLine diffSide startDiffSide \
+subjectType viewerCanReply viewerCanResolve viewerCanUnresolve \
+comments(first: 20) { totalCount nodes { id author { login } createdAt body state viewerDidAuthor } } } } \
 statusCheckRollup { state contexts(first: 100) { nodes { __typename \
 ... on CheckRun { name status conclusion databaseId detailsUrl } \
 ... on StatusContext { context state description targetUrl } } } } \
-files(first: 100) { totalCount nodes { path additions deletions changeType } } \
+files(first: 100) { totalCount nodes { path additions deletions changeType viewerViewedState } } \
 comments(last: 30) { nodes { author { login } createdAt body } } \
-reviews(last: 30) { nodes { author { login } createdAt state body } } } } }";
+reviews(last: 30) { nodes { author { login } createdAt state body } } \
+pending: reviews(states: PENDING, first: 1) { nodes { id comments { totalCount } } } } } }";
 
 const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
@@ -218,8 +222,11 @@ fn review_of(pull: &Value) -> ReviewDetail {
             Some(name.to_owned())
         })
         .collect();
+    // (A conversation that is only the person's own comments, waiting in their review, is not one that
+    // anyone has left unresolved.)
     let unresolved = nodes(pull, "reviewThreads")
         .filter(|thread| thread.get("isResolved").and_then(Value::as_bool) == Some(false))
+        .filter(|thread| !waits_only(thread))
         .count();
     let decision = match text(pull, "reviewDecision") {
         "APPROVED" => Some("approved"),
@@ -272,6 +279,7 @@ fn files_of(pull: &Value) -> (Vec<FileRow>, u64) {
                     status: text(file, "changeType").to_ascii_lowercase(),
                     additions: file.get("additions").and_then(Value::as_u64).unwrap_or(0),
                     deletions: file.get("deletions").and_then(Value::as_u64).unwrap_or(0),
+                    viewed: text(file, "viewerViewedState") == "VIEWED",
                 })
                 .collect()
         })
@@ -303,6 +311,7 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
     let checks = checks_of(pull);
     let review = review_of(pull);
     let (threads, resolved) = threads_of(pull);
+    let (code_threads, own_pending) = code_threads_of(pull);
     let base = text(pull, "baseRefName").to_owned();
     let decision = Some(text(pull, "reviewDecision")).filter(|word| !word.is_empty());
     let (merge, tone) = merge_line(&MergeFacts {
@@ -321,6 +330,8 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
         .map(|node| entry("comment", node))
         .collect();
     let reviews: Vec<Entry> = nodes(pull, "reviews")
+        // (A review not sent yet is the person's own and is not part of what was said.)
+        .filter(|node| text(node, "state") != "PENDING")
         .map(|node| entry("review", node))
         // (A review with no words and no verdict to tell is only its comments, which are told.)
         .filter(|each| !each.body.trim().is_empty() || each.state != Some("commented"))
@@ -360,6 +371,9 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
         conversation: entries(comments, reviews),
         threads,
         resolved,
+        code_threads,
+        pending: pending_of(pull),
+        own_pending,
         can_close: flag(pull, "viewerCanClose"),
         can_reopen: flag(pull, "viewerCanReopen"),
         head_oid: text(pull, "headRefOid").to_owned(),
@@ -398,26 +412,128 @@ pub fn read_queue(pull: &mut PullDetail, data: &Value) {
     }
 }
 
+/// Whether every comment of the conversation is one that waits in a review not sent yet (GitHub shows a
+/// person their own): it is not told with the others, and not counted among those left unresolved.
+fn waits_only(thread: &Value) -> bool {
+    let mut comments = nodes(thread, "comments").peekable();
+    comments.peek().is_some() && comments.all(|comment| text(comment, "state") == "PENDING")
+}
+
+/// Every conversation on the lines of the files, for the diff: where it is, what is said in it, and what the
+/// person may do to it. Not the ones on a whole file. The comments are told within a budget of bytes, so
+/// that what is told is far below the most a message may be; a conversation none of whose comments fit
+/// is left out. And the ids of the person's own comments that wait in their review.
+fn code_threads_of(pull: &Value) -> (Vec<CodeThread>, Vec<String>) {
+    let side = |word: &str| if word == "LEFT" { "left" } else { "right" };
+    let mut budget = TALK_BYTES_MOST;
+    let mut out = Vec::new();
+    let mut own = Vec::new();
+    for thread in nodes(pull, "reviewThreads") {
+        if text(thread, "subjectType") == "FILE" {
+            continue;
+        }
+        let mut comments = Vec::new();
+        for comment in nodes(thread, "comments").take(TALK_COMMENTS_MOST) {
+            let pending = text(comment, "state") == "PENDING";
+            let mine = flag(comment, "viewerDidAuthor");
+            if pending && mine {
+                own.push(text(comment, "id").to_owned());
+            }
+            let (body, cut) = cut(text(comment, "body"), TALK_COMMENT_MOST);
+            let size = told(&body);
+            if size > budget {
+                break;
+            }
+            budget -= size;
+            comments.push(TalkComment {
+                id: text(comment, "id").to_owned(),
+                author: login(comment),
+                at: text(comment, "createdAt").to_owned(),
+                body,
+                cut,
+                pending,
+                mine,
+            });
+        }
+        if comments.is_empty() {
+            continue;
+        }
+        let start_line = thread.get("startLine").and_then(Value::as_u64);
+        out.push(CodeThread {
+            id: text(thread, "id").to_owned(),
+            path: text(thread, "path").to_owned(),
+            side: side(text(thread, "diffSide")),
+            line: thread.get("line").and_then(Value::as_u64),
+            start_line,
+            start_side: start_line.map(|_| side(text(thread, "startDiffSide"))),
+            outdated: flag(thread, "isOutdated"),
+            resolved: flag(thread, "isResolved"),
+            can_reply: flag(thread, "viewerCanReply"),
+            can_resolve: flag(thread, "viewerCanResolve"),
+            can_unresolve: flag(thread, "viewerCanUnresolve"),
+            total: thread
+                .get("comments")
+                .and_then(|comments| comments.get("totalCount"))
+                .and_then(Value::as_u64)
+                .unwrap_or(comments.len() as u64),
+            comments,
+        });
+    }
+    (out, own)
+}
+
+/// The person's review that is not sent yet (a review of the person's own is the only one GitHub tells
+/// of in `PENDING`): its id and how many comments are in it.
+fn pending_of(pull: &Value) -> Option<Pending> {
+    let review = nodes(pull, "pending").next()?;
+    let id = text(review, "id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(Pending {
+        id: id.to_owned(),
+        count: review
+            .get("comments")
+            .and_then(|comments| comments.get("totalCount"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    })
+}
+
 /// The conversations on the code of the pull request: the ones not resolved, each by its first comment,
 /// and how many are resolved.
 fn threads_of(pull: &Value) -> (Vec<ThreadRow>, u64) {
     let mut open = Vec::new();
     let mut resolved = 0;
+    let mut budget = THREADS_BYTES_MOST;
     for thread in nodes(pull, "reviewThreads") {
+        if waits_only(thread) {
+            continue;
+        }
         match thread.get("isResolved").and_then(Value::as_bool) {
             Some(true) => resolved += 1,
             Some(false) => {
                 let first = nodes(thread, "comments").next();
-                let (body, cut) = cut(
+                let (mut body, mut cut) = cut(
                     first.map_or("", |comment| text(comment, "body")),
                     COMMENT_MOST,
                 );
+                // (What the words of all of them come to is held, so that the message is: past it a
+                // conversation is told by where it is alone.)
+                let size = told(&body);
+                if size > budget {
+                    body.clear();
+                    cut = true;
+                } else {
+                    budget -= size;
+                }
                 let total = thread
                     .get("comments")
                     .and_then(|comments| comments.get("totalCount"))
                     .and_then(Value::as_u64)
                     .unwrap_or(1);
                 open.push(ThreadRow {
+                    id: text(thread, "id").to_owned(),
                     path: text(thread, "path").to_owned(),
                     line: thread.get("line").and_then(Value::as_u64),
                     outdated: thread.get("isOutdated").and_then(Value::as_bool) == Some(true),
@@ -858,6 +974,158 @@ mod tests {
             assert!(text.starts_with(&format!("query {name}")));
             assert!(!text.contains('\n'));
         }
+    }
+
+    fn comment(id: &str, who: &str, state: &str, mine: bool, body: &str) -> Value {
+        json!({ "id": id, "author": { "login": who }, "createdAt": "2026-11-20T10:00:00Z",
+                "body": body, "state": state, "viewerDidAuthor": mine })
+    }
+
+    fn thread(id: &str, extra: Value, comments: Vec<Value>) -> Value {
+        let mut base = json!({ "id": id, "isResolved": false, "isOutdated": false, "path": "src/api/limits.rs",
+            "line": 48, "startLine": null, "diffSide": "RIGHT", "startDiffSide": null, "subjectType": "LINE",
+            "viewerCanReply": true, "viewerCanResolve": true, "viewerCanUnresolve": false,
+            "comments": { "totalCount": comments.len(), "nodes": comments } });
+        if let Some(object) = extra.as_object() {
+            for (key, value) in object {
+                base[key] = value.clone();
+            }
+        }
+        base
+    }
+
+    #[test]
+    fn the_conversations_on_the_lines_of_the_files_are_told_with_what_the_person_may_do_to_them() {
+        let data = pull(json!({
+            "reviewThreads": { "nodes": [
+                thread("PRRT_a", json!({ "startLine": 45, "startDiffSide": "LEFT" }),
+                    vec![comment("PRRC_1", "deniz", "SUBMITTED", false, "Why?"),
+                         comment("PRRC_2", "ada", "SUBMITTED", false, "Because.")]),
+                thread("PRRT_b", json!({ "isResolved": true, "viewerCanResolve": false, "viewerCanUnresolve": true,
+                                         "diffSide": "LEFT", "line": null }),
+                    vec![comment("PRRC_3", "lena", "SUBMITTED", false, "ok")]),
+                thread("PRRT_file", json!({ "subjectType": "FILE" }),
+                    vec![comment("PRRC_4", "lena", "SUBMITTED", false, "whole file")]),
+            ] },
+            "files": { "totalCount": 3, "nodes": [
+                { "path": "a", "additions": 1, "deletions": 0, "changeType": "ADDED", "viewerViewedState": "VIEWED" },
+                { "path": "b", "additions": 1, "deletions": 0, "changeType": "MODIFIED", "viewerViewedState": "DISMISSED" },
+                { "path": "c", "additions": 1, "deletions": 0, "changeType": "MODIFIED", "viewerViewedState": "UNVIEWED" } ] },
+        }));
+        let read = read_pull(&data, "acme/api").unwrap();
+        // (The file's whole-file conversation is not one on lines.)
+        assert_eq!(read.code_threads.len(), 2);
+        let first = &read.code_threads[0];
+        assert_eq!(first.id, "PRRT_a");
+        assert_eq!((first.side, first.line), ("right", Some(48)));
+        assert_eq!(
+            (first.start_line, first.start_side),
+            (Some(45), Some("left"))
+        );
+        assert!(first.can_reply && first.can_resolve && !first.can_unresolve);
+        assert_eq!((first.total, first.comments.len()), (2, 2));
+        let second = &read.code_threads[1];
+        assert!(second.resolved && second.can_unresolve && !second.can_resolve);
+        assert_eq!((second.side, second.line), ("left", None));
+        // Viewed is what GitHub says it is: a file changed since was seen is not.
+        assert_eq!(
+            read.files
+                .iter()
+                .map(|file| file.viewed)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        // The panel's own counts are as they were: one conversation is not resolved, one is, and the one
+        // on a whole file is told with them.
+        assert_eq!(read.review.unresolved, 2);
+        assert_eq!(read.resolved, 1);
+        assert_eq!(read.threads.len(), 2);
+        assert_eq!(read.threads[0].id, "PRRT_a");
+    }
+
+    #[test]
+    fn a_review_that_waits_is_told_with_its_count_and_its_own_comments_and_is_not_a_review_that_was_said()
+     {
+        let data = pull(json!({
+            "reviewThreads": { "nodes": [
+                thread("PRRT_wait", json!({}), vec![comment("PRRC_9", "me", "PENDING", true, "A note to myself")]),
+                thread("PRRT_mixed", json!({}), vec![
+                    comment("PRRC_5", "deniz", "SUBMITTED", false, "Why?"),
+                    comment("PRRC_6", "me", "PENDING", true, "Because (draft)")]),
+                thread("PRRT_theirs", json!({}), vec![comment("PRRC_7", "deniz", "SUBMITTED", false, "x")]),
+            ] },
+            "pending": { "nodes": [ { "id": "PRR_mine", "comments": { "totalCount": 2 } } ] },
+            "reviews": { "nodes": [
+                { "author": { "login": "me" }, "createdAt": "2026-11-21T10:00:00Z", "state": "PENDING", "body": "draft words" },
+                { "author": { "login": "deniz" }, "createdAt": "2026-11-04T10:00:00Z", "state": "CHANGES_REQUESTED", "body": "Needs a test." } ] },
+        }));
+        let read = read_pull(&data, "acme/api").unwrap();
+        let pending = read.pending.as_ref().expect("a review begun");
+        assert_eq!((pending.id.as_str(), pending.count), ("PRR_mine", 2));
+        // The comments of the person's own that the program lets be taken out: the ones that wait.
+        assert_eq!(read.own_pending, ["PRRC_9", "PRRC_6"]);
+        // The conversation that is only the person's waiting comment is not among those left unresolved
+        // (either way GitHub tells it), but it is among those on the lines, for the diff.
+        assert_eq!(read.review.unresolved, 2);
+        assert_eq!(read.threads.len(), 2);
+        assert_eq!(read.code_threads.len(), 3);
+        let waiting = read.code_threads[0].comments[0].clone();
+        assert!(waiting.pending && waiting.mine);
+        // A review not sent is not part of what was said.
+        assert!(
+            read.conversation
+                .iter()
+                .all(|entry| entry.body != "draft words")
+        );
+        // No review begun: nothing is told of it.
+        let none = read_pull(&pull(json!({})), "acme/api").unwrap();
+        assert!(none.pending.is_none() && none.own_pending.is_empty());
+        // One begun and empty is there all the same, with a count of none.
+        let empty = pull(
+            json!({ "pending": { "nodes": [ { "id": "PRR_e", "comments": { "totalCount": 0 } } ] } }),
+        );
+        let read = read_pull(&empty, "acme/api").unwrap();
+        assert_eq!(read.pending.map(|pending| pending.count), Some(0));
+    }
+
+    #[test]
+    fn what_the_conversations_are_told_in_is_held_below_what_a_message_may_be() {
+        let long = "\u{1F600}".repeat(5_000);
+        let many: Vec<Value> = (0..40)
+            .map(|index| comment(&format!("PRRC_{index}"), "deniz", "SUBMITTED", false, &long))
+            .collect();
+        let threads: Vec<Value> = (0..100)
+            .map(|index| thread(&format!("PRRT_{index}"), json!({}), many.clone()))
+            .collect();
+        let flood: Vec<Value> = (0..30)
+            .map(|_| json!({ "author": { "login": "deniz" }, "createdAt": "2026-11-05T10:00:00Z", "body": long }))
+            .collect();
+        let data = pull(json!({
+            "reviewThreads": { "nodes": threads },
+            "body": long.repeat(5),
+            "comments": { "nodes": flood },
+        }));
+        let read = read_pull(&data, "acme/api").unwrap();
+        let told: usize = read
+            .code_threads
+            .iter()
+            .flat_map(|thread| thread.comments.iter())
+            .map(|comment| crate::model::detail::told(&comment.body))
+            .sum();
+        assert!(told <= crate::model::detail::TALK_BYTES_MOST, "{told}");
+        assert!(
+            read.code_threads
+                .iter()
+                .all(|thread| thread.comments.len() <= 20)
+        );
+        // A comment is cut where it is long, and a conversation is told how many comments it has.
+        let first = &read.code_threads[0];
+        assert!(first.comments[0].cut);
+        assert_eq!(first.comments[0].body.chars().count(), 2_000);
+        assert_eq!(first.total, 40);
+        // The whole of what the page is told stays within a message (1 MiB).
+        let message = serde_json::to_string(&read).unwrap();
+        assert!(message.len() < 1024 * 1024, "{}", message.len());
     }
 
     #[test]

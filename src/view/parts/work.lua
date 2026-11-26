@@ -126,7 +126,7 @@ local function tasks(detail)
 		{ id = "fix-checks", name = "Fix the failing checks", why = unless(failing, "No check failed") },
 		{ id = "conflicts", name = "Resolve the conflicts", why = unless(detail.conflicting == true, "No conflicts") },
 		{ id = "comments", name = "Address the review comments", why = unless(changes, "No changes requested") },
-		{ id = "review", name = "Review it", why = unless(detail.mine ~= true, "You opened this pull request") },
+		{ id = "review", name = "Review it", why = nil },
 		{ id = "continue", name = "Continue the work", why = nil },
 	}
 end

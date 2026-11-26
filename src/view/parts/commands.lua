@@ -28,6 +28,7 @@ local TABLE = {
 	{ id = "check_lines", title = "Show the lines of a failed check, one after the other", group = "Pull request", keys = { "e" }, when = "failing" },
 	{ id = "review", title = "Review the pull request", group = "Pull request", keys = { "v" }, when = "reviewable" },
 	{ id = "review_send", title = "Send the review", group = "Pull request", keys = { "mod+enter" }, when = "reviewing" },
+	{ id = "review_discard", title = "Discard the review and its comments", group = "Pull request", keys = { "mod+backspace" }, when = "idle_discarding" },
 	{ id = "work", title = "Work on it with an agent", group = "Pull request", keys = { "w" }, when = "workable" },
 	{ id = "work_start", title = "Start the agent", group = "Pull request", keys = { "mod+enter" }, when = "working" },
 	{ id = "go_to_agent", title = "Go to the agent", group = "Pull request", keys = { "shift+w" }, when = "agent_at_work" },

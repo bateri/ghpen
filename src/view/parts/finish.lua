@@ -16,7 +16,7 @@ local finish = {}
 
 -- `busy` the writes on their way, by what they are and of what; `serial` numbers the menu and the dialog,
 -- so that an answer of one that is gone does nothing; `merge` the dialog of Merge pull request, while it is open.
-local F = { busy = {}, serial = 0, merge = nil }
+local F = { busy = {}, serial = 0, merge = nil, ask = nil }
 finish.state = F
 
 local CLOSE_MENU = "close-menu"
@@ -269,12 +269,30 @@ function finish.open_merge(info, detail)
 end
 
 function finish.dialog_open()
-	return F.merge ~= nil
+	return F.merge ~= nil or F.ask ~= nil
+end
+
+local ASK_DIALOG = "ask-dialog"
+
+-- Asks before something that cannot be taken back: `yes` are the words of the action that does it (the
+-- other is Cancel, and Esc), `done` what yes does. The reply.
+function finish.ask(title, message, yes, done)
+	F.serial += 1
+	F.ask = { serial = F.serial, title = title, message = message, yes = yes, done = done }
+	return true
 end
 
 -- The dialog, over the page, while it is open: what it merges and into what, and the ways the repository
 -- merges in GitHub's words, the one it prefers first and primary; Cancel (and Esc) gives it up.
 function finish.overlay(root, info, detail)
+	if F.ask ~= nil then
+		root:child(u:dialog(ASK_DIALOG .. F.ask.serial, {
+			title = F.ask.title,
+			message = F.ask.message,
+			actions = { { key = "yes", title = F.ask.yes, primary = true }, { key = "cancel", title = "Cancel" } },
+		}))
+		return
+	end
 	if F.merge == nil then
 		return
 	end
@@ -392,6 +410,14 @@ function finish.action(action, info, detail)
 			return true
 		end
 		return finish.close_issue(info, detail, reason)
+	end
+	if F.ask ~= nil and action.from == ASK_DIALOG .. F.ask.serial and action.kind == "answer" then
+		local ask = F.ask
+		F.ask = nil
+		if action.key == "yes" then
+			ask.done()
+		end
+		return true
 	end
 	if F.merge ~= nil and action.from == MERGE_DIALOG .. F.merge.serial and action.kind == "answer" then
 		local head = F.merge.head

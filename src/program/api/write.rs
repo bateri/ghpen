@@ -1,6 +1,8 @@
 //! The calls that write to GitHub (`github/write.rs` is the list of them and the one door): `mark_read`,
 //! `done`, `mark_all_read`, `comment`, `review`, `close_issue`, `reopen_issue`, `close_pull`,
-//! `reopen_pull`, `merge_pull`, `ready_pull`, `assign_me` and `unassign_me`. Each is made once; a write
+//! `reopen_pull`, `merge_pull`, `ready_pull`, `assign_me`, `unassign_me`, and what is written in a review of
+//! the person's that is not sent yet: `thread_add`, `thread_reply`, `pending_delete`, `thread_resolve`,
+//! `file_viewed` and `review_discard`. Each is made once; a write
 //! whose answer was lost is `may-have-been-sent`, and nothing here (nor the page) sends it again. A
 //! write that was made is told to the session as what the lists are to show of it (`expect.rs`).
 
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::detail::{Which, which};
 use super::{Failure, call};
 use crate::expect::{Change, PullTo};
-use crate::github::write::{Method, Reason, Verdict, Write};
+use crate::github::write::{Method, Reason, Side, Verdict, Write};
 use crate::model::issue::Issue;
 use crate::model::time;
 use crate::session::{Session, WriteError};
@@ -109,6 +111,9 @@ struct Review {
     /// `comment`, `approve` or `changes`.
     verdict: String,
     body: String,
+    /// The id of the person's pending review, as `pull` told it, where there is one: that review is sent.
+    #[serde(default)]
+    pending: Option<String>,
 }
 
 fn review(session: &Session, params: Review) -> Result<Done, Failure> {
@@ -118,11 +123,165 @@ fn review(session: &Session, params: Review) -> Result<Done, Failure> {
             params.verdict
         )));
     };
+    if let Some(pending) = params.pending.as_deref() {
+        return made(session.write(
+            &Write::ReviewSubmit {
+                review: pending,
+                verdict,
+                body: &params.body,
+            },
+            None,
+        ));
+    }
     made(session.write(
         &Write::Review {
             pull: &params.id,
             verdict,
             body: &params.body,
+        },
+        None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadAdd {
+    /// The node id of the pull request, as `pull` told it.
+    id: String,
+    path: String,
+    line: u64,
+    /// `left` or `right`.
+    side: String,
+    #[serde(rename = "startLine", default)]
+    start_line: Option<u64>,
+    #[serde(rename = "startSide", default)]
+    start_side: Option<String>,
+    body: String,
+}
+
+fn side_of(word: &str) -> Result<Side, Failure> {
+    Side::of(word).ok_or_else(|| Failure::BadParams(format!("side is {word:?}: left or right")))
+}
+
+fn thread_add(session: &Session, params: ThreadAdd) -> Result<Done, Failure> {
+    let side = side_of(&params.side)?;
+    let start = match (params.start_line, params.start_side.as_deref()) {
+        (None, None) => None,
+        (Some(line), Some(word)) => Some((line, side_of(word)?)),
+        _ => {
+            return Err(Failure::BadParams(
+                "startLine and startSide come together, or neither".to_owned(),
+            ));
+        }
+    };
+    made(session.write(
+        &Write::ThreadAdd {
+            pull: &params.id,
+            path: &params.path,
+            line: params.line,
+            side,
+            start,
+            body: &params.body,
+        },
+        None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadReply {
+    /// The node id of the pull request, as `pull` told it.
+    id: String,
+    /// The conversation's `id`.
+    thread: String,
+    /// The `pending.id` that `pull` told, where it did.
+    #[serde(default)]
+    review: Option<String>,
+    body: String,
+}
+
+fn thread_reply(session: &Session, params: ThreadReply) -> Result<Done, Failure> {
+    made(session.reply(
+        &params.id,
+        &params.thread,
+        params.review.as_deref(),
+        &params.body,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingComment {
+    /// A comment's `id`, one that `pull` told as the person's own and waiting.
+    comment: String,
+}
+
+fn pending_delete(session: &Session, params: PendingComment) -> Result<Done, Failure> {
+    // (Only what the person's own pending review holds, as the program told it: what was sent, and what
+    // is another's, is not taken out from here.)
+    if !session.holds_pending_comment(&params.comment) {
+        return Err(Failure::BadParams(
+            "comment is not one that waits in your review, as the pull request told it".to_owned(),
+        ));
+    }
+    made(session.write(
+        &Write::PendingDelete {
+            comment: &params.comment,
+        },
+        None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discard {
+    /// The `pending.id` that `pull` told.
+    review: String,
+}
+
+fn review_discard(session: &Session, params: Discard) -> Result<Done, Failure> {
+    made(session.write(
+        &Write::ReviewDiscard {
+            review: &params.review,
+        },
+        None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resolve {
+    /// The conversation's `id`.
+    thread: String,
+    /// `true` resolves it, `false` opens it again.
+    resolved: bool,
+}
+
+fn thread_resolve(session: &Session, params: Resolve) -> Result<Done, Failure> {
+    made(session.write(
+        &Write::ThreadResolve {
+            thread: &params.thread,
+            resolved: params.resolved,
+        },
+        None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Viewed {
+    /// The node id of the pull request, as `pull` told it.
+    id: String,
+    path: String,
+    viewed: bool,
+}
+
+fn file_viewed(session: &Session, params: Viewed) -> Result<Done, Failure> {
+    made(session.write(
+        &Write::FileViewed {
+            pull: &params.id,
+            path: &params.path,
+            viewed: params.viewed,
         },
         None,
     ))
@@ -334,6 +493,12 @@ pub fn calls(options: Options, session: &Arc<Session>) -> Options {
     let options = call(options, session, "mark_all_read", mark_all_read);
     let options = call(options, session, "comment", comment);
     let options = call(options, session, "review", review);
+    let options = call(options, session, "thread_add", thread_add);
+    let options = call(options, session, "thread_reply", thread_reply);
+    let options = call(options, session, "pending_delete", pending_delete);
+    let options = call(options, session, "review_discard", review_discard);
+    let options = call(options, session, "thread_resolve", thread_resolve);
+    let options = call(options, session, "file_viewed", file_viewed);
     let options = call(options, session, "close_issue", close_issue);
     let options = call(options, session, "reopen_issue", reopen_issue);
     let options = call(options, session, "close_pull", close_pull);

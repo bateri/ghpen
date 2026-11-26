@@ -12,6 +12,20 @@ pub const COMMENT_MOST: usize = 4_000;
 pub const ENTRIES_MOST: usize = 30;
 pub const FILES_MOST: usize = 100;
 pub const CHECKS_MOST: usize = 100;
+/// What the conversations on the lines of the files are told within (`codeThreads`): the characters of a
+/// comment, the comments of a conversation, and the bytes of all of them together, so that what is told
+/// stays far below the most a message may be.
+pub const TALK_COMMENT_MOST: usize = 2_000;
+pub const TALK_COMMENTS_MOST: usize = 20;
+pub const TALK_BYTES_MOST: usize = 200_000;
+/// The same for the first comments of the conversations not resolved, which the panel lists.
+pub const THREADS_BYTES_MOST: usize = 100_000;
+
+/// How many bytes `text` is in a message (as JSON writes it, with what it must escape).
+#[must_use]
+pub fn told(text: &str) -> usize {
+    serde_json::to_string(text).map_or(text.len() * 6, |written| written.len())
+}
 
 /// `text` cut to `most` characters, and whether it was cut.
 #[must_use]
@@ -74,6 +88,8 @@ pub struct ReviewDetail {
 /// and how many answered.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ThreadRow {
+    /// GitHub's id of the conversation, which an answer or a resolving takes.
+    pub id: String,
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
@@ -97,6 +113,61 @@ pub struct FileRow {
     pub status: String,
     pub additions: u64,
     pub deletions: u64,
+    /// The person marked it viewed, and it has not changed since.
+    pub viewed: bool,
+}
+
+/// One comment of a conversation on the lines of a file.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct TalkComment {
+    pub id: String,
+    pub author: String,
+    /// When it was made (GitHub's time).
+    pub at: String,
+    pub body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    /// It waits in a review that is not sent yet: only its writer sees it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+    /// The person wrote it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+}
+
+/// A conversation on the lines of a file, resolved or not, for the diff.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeThread {
+    pub id: String,
+    pub path: String,
+    /// `left` (a line of the old file) or `right`.
+    pub side: &'static str,
+    /// Its last line; none where the code it was on is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    /// Where it is on a span of lines: the first line and its side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_side: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
+    pub resolved: bool,
+    pub can_reply: bool,
+    pub can_resolve: bool,
+    pub can_unresolve: bool,
+    /// How many comments it has, of which `comments` are the first ones that fit.
+    pub total: u64,
+    pub comments: Vec<TalkComment>,
+}
+
+/// The person's review that is not sent yet.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Pending {
+    pub id: String,
+    /// How many comments are in it (none, where it was only begun).
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -167,6 +238,15 @@ pub struct PullDetail {
     pub threads: Vec<ThreadRow>,
     /// How many conversations on the code are resolved.
     pub resolved: u64,
+    /// Every conversation on the lines of the files, for the diff.
+    pub code_threads: Vec<CodeThread>,
+    /// The person's review that is not sent yet, where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
+    /// The ids of the person's own comments that wait in it: the ones `pending_delete` may take out
+    /// (the program keeps them, the page is not told).
+    #[serde(skip)]
+    pub own_pending: Vec<String>,
     /// Whether the person may close it (it is open).
     pub can_close: bool,
     /// Whether the person may open it again (it is closed, not merged).

@@ -134,6 +134,7 @@ const BUTTONS: &[(&str, &str)] = &[
     ("check-github", "log_link"),
     ("review-cancel", "back"),
     ("review-send", "review_send"),
+    ("review-discard", "review_discard"),
     ("retry", "refresh"),
     ("open-cli", "open_cli"),
     ("again", "refresh"),

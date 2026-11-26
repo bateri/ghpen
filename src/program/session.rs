@@ -14,7 +14,7 @@ use crate::expect::{self, Change, Expected, Fresh};
 use crate::github::exec::Gh;
 use crate::github::log;
 use crate::github::read::{self, Mine, Reviewing};
-use crate::github::write::{Failed, Write};
+use crate::github::write::{Failed, Write, prepare};
 use crate::github::{Client, Problem, queries};
 use crate::model::detail::{DiscussionDetail, IssueDetail, PullDetail};
 use crate::model::diff::FileDiff;
@@ -208,6 +208,9 @@ pub struct State {
     pub inbox_stale: bool,
     /// What the person wrote that GitHub's lists may not say yet (`expect.rs`).
     pub expected: Vec<Expected>,
+    /// The person's own comments that wait in a review not sent yet, by the pull request (its node id), as
+    /// the last look at it told: the only comments `pending_delete` takes out.
+    pub pending_comments: std::collections::HashMap<String, Vec<String>>,
 }
 
 /// A pull request of the person's whose checks were running and have ended.
@@ -638,6 +641,9 @@ impl Session {
     pub fn pull(&self, repo: &str, number: u64) -> Result<PullDetail, String> {
         let answer = self.shared.client.pull(repo, number, &|| false);
         let mut detail = self.noted(answer)?;
+        self.state()
+            .pending_comments
+            .insert(detail.node_id.clone(), detail.own_pending.clone());
         // (The person is told as "you", not by their login.)
         let login = self.state().login.clone();
         if let Some(login) = login {
@@ -648,6 +654,16 @@ impl Session {
             }
         }
         Ok(detail)
+    }
+
+    /// Whether `comment` is one of the person's own that waits in their review, as the last look at a
+    /// pull request told.
+    #[must_use]
+    pub fn holds_pending_comment(&self, comment: &str) -> bool {
+        self.state()
+            .pending_comments
+            .values()
+            .any(|ids| ids.iter().any(|id| id == comment))
     }
 
     /// The issue `number` of `repo` in full.
@@ -721,6 +737,62 @@ impl Session {
             state.generation += 1;
         }
         self.shared.changed.notify_all();
+    }
+
+    /// Writes an answer to a conversation on the code in the person's pending review. Where the person has
+    /// none (`review` is `None`) one is begun first and left empty, because GitHub sends an answer at once
+    /// where no pending review takes it: that is two writes, each made once. Where the second is not made the
+    /// empty review stays, and the page, reading the pull request again, tells it.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not made, or that it may have been.
+    pub fn reply(
+        &self,
+        pull: &str,
+        thread: &str,
+        review: Option<&str>,
+        body: &str,
+    ) -> Result<(), WriteError> {
+        // (What cannot be sent is said before a review is begun for it.)
+        prepare(&Write::ThreadReply {
+            thread,
+            review: pull,
+            body,
+        })
+        .map_err(WriteError::Bad)?;
+        let begun;
+        let review = if let Some(review) = review {
+            review
+        } else {
+            let data = self
+                .shared
+                .client
+                .send(&Write::StartReview { pull })
+                .map_err(|failed| self.unmade(failed))?;
+            self.made(None);
+            let id = data
+                .get("addPullRequestReview")
+                .and_then(|made| made.get("pullRequestReview"))
+                .and_then(|review| review.get("id"))
+                .and_then(serde_json::Value::as_str);
+            let Some(id) = id else {
+                return Err(WriteError::Lost(
+                    "GitHub began a review and did not say which: look at the pull request"
+                        .to_owned(),
+                ));
+            };
+            begun = id.to_owned();
+            &begun
+        };
+        self.write(
+            &Write::ThreadReply {
+                thread,
+                review,
+                body,
+            },
+            None,
+        )
     }
 
     fn unmade(&self, failed: Failed) -> WriteError {

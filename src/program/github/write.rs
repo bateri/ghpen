@@ -6,7 +6,15 @@
 //!   (`PUT notifications` with a `last_read_at`);
 //! - a comment (`addComment`), on a pull request or an issue;
 //! - a review (`addPullRequestReview`) that approves, asks for changes or comments, and never
-//!   dismisses one (a verdict cannot be made to say `DISMISS`: there is no word for it here);
+//!   dismisses one (a verdict cannot be made to say `DISMISS`: there is no word for it here); one that
+//!   was begun and kept (`addPullRequestReview` with no verdict: empty, so that an answer waits in it)
+//!   is sent (`submitPullRequestReview`) or thrown away (`deletePullRequestReview`);
+//! - what waits in that review: a comment on a line or a span of lines (`addPullRequestReviewThread`), an
+//!   answer to a conversation (`addPullRequestReviewThreadReply`), and one of those comments taken out
+//!   (`deletePullRequestReviewComment`, of one the program told as the person's own);
+//! - a conversation on the code resolved and opened again (`resolveReviewThread`,
+//!   `unresolveReviewThread`), and a file of a pull request marked viewed and not (`markFileAsViewed`,
+//!   `unmarkFileAsViewed`);
 //! - an issue closed as completed or as not planned (never as a duplicate, which names another issue),
 //!   and reopened; a pull request closed and reopened, merged (by a method the repository allows, onto
 //!   the head the person looked at) and made ready for review;
@@ -45,6 +53,24 @@ pub const ADD_COMMENT: &str = "mutation AddComment($subject: ID!, $body: String!
 
 /// The mutation that reviews a pull request: with an `event` it is sent, not kept as a draft.
 pub const ADD_REVIEW: &str = "mutation AddReview($pull: ID!, $event: PullRequestReviewEvent!, $body: String) { addPullRequestReview(input: { pullRequestId: $pull, event: $event, body: $body }) { pullRequestReview { id url state } } }";
+
+/// The mutation that begins a review and sends nothing: it is kept, empty, for an answer to wait in.
+const START_REVIEW: &str = "mutation StartReview($pull: ID!) { addPullRequestReview(input: { pullRequestId: $pull }) { pullRequestReview { id state } } }";
+/// A comment on a line, or on a span of lines, in the person's pending review (GitHub begins one where
+/// there is none).
+const ADD_THREAD: &str = "mutation AddThread($pull: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) { addPullRequestReviewThread(input: { pullRequestId: $pull, path: $path, line: $line, side: $side, startLine: $startLine, startSide: $startSide, body: $body }) { thread { id isResolved } } }";
+/// An answer in the pending review whose id it is given (without it GitHub sends the answer at once).
+const ADD_REPLY: &str = "mutation AddReply($thread: ID!, $review: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, pullRequestReviewId: $review, body: $body }) { comment { id state } } }";
+const DELETE_COMMENT: &str = "mutation DeletePending($comment: ID!) { deletePullRequestReviewComment(input: { id: $comment }) { pullRequestReview { id } } }";
+const SUBMIT_REVIEW: &str = "mutation SubmitReview($review: ID!, $event: PullRequestReviewEvent!, $body: String) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: $event, body: $body }) { pullRequestReview { id state } } }";
+const DISCARD_REVIEW: &str = "mutation DiscardReview($review: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $review }) { pullRequestReview { id } } }";
+const RESOLVE_THREAD: &str = "mutation ResolveThread($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
+const UNRESOLVE_THREAD: &str = "mutation UnresolveThread($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } } }";
+const MARK_VIEWED: &str = "mutation MarkViewed($pull: ID!, $path: String!) { markFileAsViewed(input: { pullRequestId: $pull, path: $path }) { pullRequest { id } } }";
+const UNMARK_VIEWED: &str = "mutation UnmarkViewed($pull: ID!, $path: String!) { unmarkFileAsViewed(input: { pullRequestId: $pull, path: $path }) { pullRequest { id } } }";
+/// The most characters of a file's path, and the most a line number may be.
+const PATH_MOST: usize = 4096;
+const LINE_MOST: u64 = 10_000_000;
 
 const CLOSE_ISSUE: &str = "mutation CloseIssue($issue: ID!, $reason: IssueClosedStateReason!) { closeIssue(input: { issueId: $issue, stateReason: $reason }) { issue { id state } } }";
 const REOPEN_ISSUE: &str = "mutation ReopenIssue($issue: ID!) { reopenIssue(input: { issueId: $issue }) { issue { id state } } }";
@@ -92,6 +118,34 @@ impl Verdict {
     /// Whether the words are what the verdict needs (an approval may have none).
     const fn needs_words(self) -> bool {
         !matches!(self, Self::Approve)
+    }
+}
+
+/// Which file of a change a line is of: the old one (`LEFT`, a line that was taken away) or the new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// GitHub's word for it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Left => "LEFT",
+            Self::Right => "RIGHT",
+        }
+    }
+
+    /// The page's word for it: `left` or `right`.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Self> {
+        match word {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
     }
 }
 
@@ -180,6 +234,51 @@ pub enum Write<'a> {
         pull: &'a str,
         verdict: Verdict,
         body: &'a str,
+    },
+    /// A review begun and kept, empty (no verdict is said): an answer waits in it.
+    StartReview {
+        pull: &'a str,
+    },
+    /// A comment on a line (`line` of `side`), or on a span of lines from `start`, in the pending review.
+    ThreadAdd {
+        pull: &'a str,
+        path: &'a str,
+        line: u64,
+        side: Side,
+        start: Option<(u64, Side)>,
+        body: &'a str,
+    },
+    /// An answer to a conversation, in the pending review `review` (the node id of it).
+    ThreadReply {
+        thread: &'a str,
+        review: &'a str,
+        body: &'a str,
+    },
+    /// One comment of the person's pending review taken out.
+    PendingDelete {
+        comment: &'a str,
+    },
+    /// The pending review `review` sent with a verdict; the words may be none, the comments in it say
+    /// something.
+    ReviewSubmit {
+        review: &'a str,
+        verdict: Verdict,
+        body: &'a str,
+    },
+    /// The pending review `review` thrown away, with every comment in it.
+    ReviewDiscard {
+        review: &'a str,
+    },
+    /// A conversation on the code resolved, or opened again.
+    ThreadResolve {
+        thread: &'a str,
+        resolved: bool,
+    },
+    /// A file of a pull request marked viewed, or not.
+    FileViewed {
+        pull: &'a str,
+        path: &'a str,
+        viewed: bool,
     },
     CloseIssue {
         issue: &'a str,
@@ -281,6 +380,22 @@ fn title_ok(title: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The path of a file of a pull request: a line of words, within what GitHub holds.
+fn path_ok(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.chars().count() > PATH_MOST || path.chars().any(char::is_control) {
+        return Err("That is not the path of a file of the pull request".to_owned());
+    }
+    Ok(())
+}
+
+/// A line number of a file: 1 or more, and not beyond what a file has.
+fn line_ok(line: u64) -> Result<(), String> {
+    if line == 0 || line > LINE_MOST {
+        return Err("That is not a line of a file".to_owned());
+    }
+    Ok(())
+}
+
 /// The name of an issue template: a short line.
 fn name_ok(name: &str) -> Result<(), String> {
     if name.is_empty() || name.chars().count() > TEMPLATE_MOST || name.chars().any(char::is_control)
@@ -377,6 +492,110 @@ pub fn prepare(write: &Write<'_>) -> Result<Sending, String> {
                 ADD_REVIEW,
                 json!({ "pull": pull, "event": verdict.event(), "body": said }),
             ))
+        }
+        Write::StartReview { pull } => {
+            id(pull, "a pull request a review can be begun of")?;
+            Ok(graphql(
+                "StartReview",
+                START_REVIEW,
+                json!({ "pull": pull }),
+            ))
+        }
+        Write::ThreadAdd {
+            pull,
+            path,
+            line,
+            side,
+            start,
+            body,
+        } => {
+            id(pull, "a pull request a comment can be written on")?;
+            path_ok(path)?;
+            line_ok(line)?;
+            if let Some((start_line, _)) = start {
+                line_ok(start_line)?;
+            }
+            body_ok(body, true)?;
+            Ok(graphql(
+                "AddThread",
+                ADD_THREAD,
+                json!({
+                    "pull": pull,
+                    "path": path,
+                    "line": line,
+                    "side": side.word(),
+                    "startLine": start.map(|(line, _)| line),
+                    "startSide": start.map(|(_, side)| side.word()),
+                    "body": body,
+                }),
+            ))
+        }
+        Write::ThreadReply {
+            thread,
+            review,
+            body,
+        } => {
+            id(thread, "a conversation")?;
+            id(review, "a review an answer can wait in")?;
+            body_ok(body, true)?;
+            Ok(graphql(
+                "AddReply",
+                ADD_REPLY,
+                json!({ "thread": thread, "review": review, "body": body }),
+            ))
+        }
+        Write::PendingDelete { comment } => {
+            id(comment, "a comment")?;
+            Ok(graphql(
+                "DeletePending",
+                DELETE_COMMENT,
+                json!({ "comment": comment }),
+            ))
+        }
+        Write::ReviewSubmit {
+            review,
+            verdict,
+            body,
+        } => {
+            id(review, "a review that can be sent")?;
+            body_ok(body, false)?;
+            let said = if body.trim().is_empty() {
+                Value::Null
+            } else {
+                Value::String(body.to_owned())
+            };
+            Ok(graphql(
+                "SubmitReview",
+                SUBMIT_REVIEW,
+                json!({ "review": review, "event": verdict.event(), "body": said }),
+            ))
+        }
+        Write::ReviewDiscard { review } => {
+            id(review, "a review that can be thrown away")?;
+            Ok(graphql(
+                "DiscardReview",
+                DISCARD_REVIEW,
+                json!({ "review": review }),
+            ))
+        }
+        Write::ThreadResolve { thread, resolved } => {
+            id(thread, "a conversation")?;
+            let (name, query) = if resolved {
+                ("ResolveThread", RESOLVE_THREAD)
+            } else {
+                ("UnresolveThread", UNRESOLVE_THREAD)
+            };
+            Ok(graphql(name, query, json!({ "thread": thread })))
+        }
+        Write::FileViewed { pull, path, viewed } => {
+            id(pull, "a pull request")?;
+            path_ok(path)?;
+            let (name, query) = if viewed {
+                ("MarkViewed", MARK_VIEWED)
+            } else {
+                ("UnmarkViewed", UNMARK_VIEWED)
+            };
+            Ok(graphql(name, query, json!({ "pull": pull, "path": path })))
         }
         Write::CloseIssue { issue, reason } => {
             id(issue, "an issue")?;
@@ -482,6 +701,16 @@ enum Var {
     Name,
     /// No one, or one person: a list of at most one node id.
     Person,
+    /// The path of a file.
+    Path,
+    /// A line number of a file.
+    Line,
+    /// No line, or a line number.
+    MaybeLine,
+    /// No side, or one of the words.
+    MaybeOneOf(&'static [&'static str]),
+    /// Words that are not empty, within GitHub's limit.
+    Said,
 }
 
 impl Var {
@@ -499,6 +728,17 @@ impl Var {
                         .is_some_and(|words| words.chars().count() <= BODY_MOST)
             }
             Self::Title => value.as_str().is_some_and(|title| title_ok(title).is_ok()),
+            Self::Path => value.as_str().is_some_and(|path| path_ok(path).is_ok()),
+            Self::Line => value.as_u64().is_some_and(|line| line_ok(line).is_ok()),
+            Self::MaybeLine => {
+                value.is_null() || value.as_u64().is_some_and(|line| line_ok(line).is_ok())
+            }
+            Self::MaybeOneOf(words) => {
+                value.is_null() || value.as_str().is_some_and(|word| words.contains(&word))
+            }
+            Self::Said => value.as_str().is_some_and(|words| {
+                !words.trim().is_empty() && words.chars().count() <= BODY_MOST
+            }),
             Self::Name => {
                 value.is_null() || value.as_str().is_some_and(|name| name_ok(name).is_ok())
             }
@@ -539,6 +779,75 @@ const MUTATIONS: &[Mutation] = &[
             ),
             ("body", Var::Words),
         ],
+    },
+    Mutation {
+        name: "StartReview",
+        query: START_REVIEW,
+        variables: &[("pull", Var::Id)],
+    },
+    Mutation {
+        name: "AddThread",
+        query: ADD_THREAD,
+        variables: &[
+            ("pull", Var::Id),
+            ("path", Var::Path),
+            ("line", Var::Line),
+            ("side", Var::OneOf(&["LEFT", "RIGHT"])),
+            ("startLine", Var::MaybeLine),
+            ("startSide", Var::MaybeOneOf(&["LEFT", "RIGHT"])),
+            ("body", Var::Said),
+        ],
+    },
+    Mutation {
+        name: "AddReply",
+        query: ADD_REPLY,
+        variables: &[
+            ("thread", Var::Id),
+            ("review", Var::Id),
+            ("body", Var::Said),
+        ],
+    },
+    Mutation {
+        name: "DeletePending",
+        query: DELETE_COMMENT,
+        variables: &[("comment", Var::Id)],
+    },
+    Mutation {
+        name: "SubmitReview",
+        query: SUBMIT_REVIEW,
+        variables: &[
+            ("review", Var::Id),
+            (
+                "event",
+                Var::OneOf(&["COMMENT", "APPROVE", "REQUEST_CHANGES"]),
+            ),
+            ("body", Var::Words),
+        ],
+    },
+    Mutation {
+        name: "DiscardReview",
+        query: DISCARD_REVIEW,
+        variables: &[("review", Var::Id)],
+    },
+    Mutation {
+        name: "ResolveThread",
+        query: RESOLVE_THREAD,
+        variables: &[("thread", Var::Id)],
+    },
+    Mutation {
+        name: "UnresolveThread",
+        query: UNRESOLVE_THREAD,
+        variables: &[("thread", Var::Id)],
+    },
+    Mutation {
+        name: "MarkViewed",
+        query: MARK_VIEWED,
+        variables: &[("pull", Var::Id), ("path", Var::Path)],
+    },
+    Mutation {
+        name: "UnmarkViewed",
+        query: UNMARK_VIEWED,
+        variables: &[("pull", Var::Id), ("path", Var::Path)],
     },
     Mutation {
         name: "CloseIssue",
@@ -1472,6 +1781,241 @@ mod tests {
 
     /// The only place a write is spelled in the program's source is this file: a mutation, a method of
     /// its own, the verdict a dismissal is.
+    const REVIEW_ID: &str = "PRR_kwDOreview1";
+    const THREAD_ID: &str = "PRRT_kwDOthread1";
+
+    #[test]
+    fn what_waits_in_a_review_is_written_by_calls_the_list_allows() {
+        let begun = prepare(&Write::StartReview { pull: ID }).unwrap();
+        assert!(allowed(&begun));
+        assert_eq!(variables(&begun), json!({ "pull": ID }));
+        // A comment on one line, and on a span from the old file's line to the new file's.
+        let line = prepare(&Write::ThreadAdd {
+            pull: ID,
+            path: "src/api/limits.rs",
+            line: 48,
+            side: Side::Right,
+            start: None,
+            body: "Why not a constant?\nSecond line.",
+        })
+        .unwrap();
+        assert!(allowed(&line));
+        assert_eq!(line.args, ["api", "graphql", "--input", "-"]);
+        assert_eq!(
+            variables(&line),
+            json!({ "pull": ID, "path": "src/api/limits.rs", "line": 48, "side": "RIGHT",
+                    "startLine": null, "startSide": null, "body": "Why not a constant?\nSecond line." })
+        );
+        // (The words and the path are variables, never part of the query, and the body is one line.)
+        assert!(!line.stdin.as_deref().unwrap().contains('\n'));
+        assert!(!ADD_THREAD.contains("constant") && !ADD_THREAD.contains("limits.rs"));
+        let span = prepare(&Write::ThreadAdd {
+            pull: ID,
+            path: "a b/c.rs",
+            line: 47,
+            side: Side::Right,
+            start: Some((45, Side::Left)),
+            body: "x",
+        })
+        .unwrap();
+        assert!(allowed(&span));
+        assert_eq!(variables(&span)["startLine"], 45);
+        assert_eq!(variables(&span)["startSide"], "LEFT");
+        let reply = prepare(&Write::ThreadReply {
+            thread: THREAD_ID,
+            review: REVIEW_ID,
+            body: "Done.",
+        })
+        .unwrap();
+        assert!(allowed(&reply));
+        assert_eq!(
+            variables(&reply),
+            json!({ "thread": THREAD_ID, "review": REVIEW_ID, "body": "Done." })
+        );
+        let deleted = prepare(&Write::PendingDelete { comment: "PRRC_1" }).unwrap();
+        assert!(allowed(&deleted));
+        for verdict in [Verdict::Comment, Verdict::Approve, Verdict::RequestChanges] {
+            // A review that waits is sent with the words or with none, whatever the verdict.
+            for body in ["Read it twice.", ""] {
+                let sent = prepare(&Write::ReviewSubmit {
+                    review: REVIEW_ID,
+                    verdict,
+                    body,
+                })
+                .unwrap();
+                assert!(allowed(&sent), "{verdict:?}");
+                assert_eq!(variables(&sent)["event"], verdict.event());
+                assert_eq!(variables(&sent)["review"], REVIEW_ID);
+            }
+        }
+        let discarded = prepare(&Write::ReviewDiscard { review: REVIEW_ID }).unwrap();
+        assert!(allowed(&discarded));
+        for resolved in [true, false] {
+            let sending = prepare(&Write::ThreadResolve {
+                thread: THREAD_ID,
+                resolved,
+            })
+            .unwrap();
+            assert!(allowed(&sending));
+            let body: Value = serde_json::from_str(sending.stdin.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                body["operationName"],
+                if resolved {
+                    "ResolveThread"
+                } else {
+                    "UnresolveThread"
+                }
+            );
+        }
+        for viewed in [true, false] {
+            let sending = prepare(&Write::FileViewed {
+                pull: ID,
+                path: "src/main.rs",
+                viewed,
+            })
+            .unwrap();
+            assert!(allowed(&sending));
+            let body: Value = serde_json::from_str(sending.stdin.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                body["operationName"],
+                if viewed { "MarkViewed" } else { "UnmarkViewed" }
+            );
+        }
+    }
+
+    #[test]
+    fn a_comment_on_lines_is_checked_before_anything_is_run() {
+        let thread = |line: u64, path: &str, body: &str, start: Option<(u64, Side)>| {
+            prepare(&Write::ThreadAdd {
+                pull: ID,
+                path,
+                line,
+                side: Side::Right,
+                start,
+                body,
+            })
+        };
+        assert!(thread(1, "a.rs", "x", None).is_ok());
+        assert!(thread(0, "a.rs", "x", None).is_err(), "line 0");
+        assert!(thread(LINE_MOST + 1, "a.rs", "x", None).is_err());
+        assert!(thread(3, "a.rs", "x", Some((0, Side::Right))).is_err());
+        assert!(thread(3, "", "x", None).is_err(), "no path");
+        assert!(
+            thread(3, "a\nb.rs", "x", None).is_err(),
+            "a path is one line"
+        );
+        assert!(
+            thread(3, "a.rs", "  ", None).is_err(),
+            "a comment needs words"
+        );
+        assert!(thread(3, "a.rs", &"x".repeat(BODY_MOST + 1), None).is_err());
+        // An answer needs words, a review that waits does not, and every id is of what GitHub makes its ids of.
+        assert!(
+            prepare(&Write::ThreadReply {
+                thread: THREAD_ID,
+                review: REVIEW_ID,
+                body: "\n"
+            })
+            .is_err()
+        );
+        for not in ["", "a b", "x;y", "a\"b", &"x".repeat(201)] {
+            assert!(prepare(&Write::ReviewDiscard { review: not }).is_err());
+            assert!(prepare(&Write::PendingDelete { comment: not }).is_err());
+            assert!(
+                prepare(&Write::ThreadResolve {
+                    thread: not,
+                    resolved: true
+                })
+                .is_err()
+            );
+        }
+        assert_eq!(Side::of("left"), Some(Side::Left));
+        assert_eq!(Side::of("right"), Some(Side::Right));
+        for not in ["LEFT", "both", ""] {
+            assert_eq!(Side::of(not), None, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_new_writes_may_not_be_is_not_allowed() {
+        let graphql = argv(&["api", "graphql", "--input", "-"]);
+        let sending = |query: &str, name: &str, variables: Value| Sending {
+            args: graphql.clone(),
+            stdin: Some(
+                json!({ "operationName": name, "query": query, "variables": variables })
+                    .to_string(),
+            ),
+        };
+        // A review that waits is never sent as a dismissal, and a comment is on one of the two sides.
+        assert!(!allowed(&sending(
+            SUBMIT_REVIEW,
+            "SubmitReview",
+            json!({ "review": REVIEW_ID, "event": "DISMISS", "body": null })
+        )));
+        assert!(!allowed(&sending(
+            ADD_THREAD,
+            "AddThread",
+            json!({ "pull": ID, "path": "a.rs", "line": 3, "side": "BOTH",
+                    "startLine": null, "startSide": null, "body": "x" })
+        )));
+        // A variable more, a variable less, one of the wrong kind.
+        assert!(!allowed(&sending(
+            DISCARD_REVIEW,
+            "DiscardReview",
+            json!({ "review": REVIEW_ID, "extra": 1 })
+        )));
+        assert!(!allowed(&sending(
+            DISCARD_REVIEW,
+            "DiscardReview",
+            json!({})
+        )));
+        assert!(!allowed(&sending(
+            DELETE_COMMENT,
+            "DeletePending",
+            json!({ "comment": ["PRRC_1"] })
+        )));
+        assert!(!allowed(&sending(
+            ADD_THREAD,
+            "AddThread",
+            json!({ "pull": ID, "path": "a.rs", "line": "3", "side": "RIGHT",
+                    "startLine": null, "startSide": null, "body": "x" })
+        )));
+        // One mutation's name on another's text.
+        assert!(!allowed(&sending(
+            DISCARD_REVIEW,
+            "SubmitReview",
+            json!({ "review": REVIEW_ID })
+        )));
+    }
+
+    #[test]
+    fn a_review_that_waits_is_written_once_and_a_lost_answer_is_not_sent_again() {
+        let ok = r#"{"data":{"submitPullRequestReview":{"pullRequestReview":{"id":"PRR_1","state":"COMMENTED"}}}}"#;
+        let send = Write::ReviewSubmit {
+            review: REVIEW_ID,
+            verdict: Verdict::Comment,
+            body: "",
+        };
+        let gh = Recorder::saying(ran(true, ok, ""));
+        assert_eq!(Client::new(gh.clone()).write(&send), Ok(()));
+        assert_eq!(gh.asked(), 1);
+        let gh = Recorder::saying(Err(io::Error::new(io::ErrorKind::TimedOut, "slow")));
+        let client = Client::new(gh.clone());
+        let discard = Write::ReviewDiscard { review: REVIEW_ID };
+        assert!(matches!(client.write(&discard), Err(Failed::Lost(_))));
+        assert!(matches!(client.write(&send), Err(Failed::Lost(_))));
+        assert_eq!(gh.asked(), 2, "each write ran once, and none again");
+        // GitHub's words for a second review are its no, told as they are.
+        let one = r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"User can only have one pending review per pull request"}]}"#;
+        let gh = Recorder::saying(ran(true, one, ""));
+        assert_eq!(
+            Client::new(gh).write(&Write::StartReview { pull: ID }),
+            Err(Failed::Refused(Problem::Failed(
+                "User can only have one pending review per pull request".to_owned()
+            )))
+        );
+    }
+
     #[test]
     fn no_other_file_of_the_program_names_a_write() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/program");
