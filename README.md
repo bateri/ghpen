@@ -63,8 +63,10 @@ every key once.
 ### Reviews, issues and the Inbox
 
 Reviews are the pull requests asked of you, by name or by a team of yours. The Inbox says why each
-notification is there, and `U` marks it read. The card of lists (`g`) finds the pull requests and issues of
-the folder's repository, and typing words offers to search GitHub for them.
+notification is there: `U` marks it read, `Y` is Done (it leaves the Inbox, and stays in GitHub's own list of
+the done), and the button at the end of the Unread group (`Shift+U`) marks every notification read, the ones the
+list does not draw too. The other mouse button on a notification offers the same two. The card of lists (`g`)
+finds the pull requests and issues of the folder's repository, and typing words offers to search GitHub for them.
 
 <img src="docs/reviews-panel.png" width="360" alt="the reviews asked of you"> <img src="docs/inbox.png" width="360" alt="the Inbox, each notification with its reason">
 

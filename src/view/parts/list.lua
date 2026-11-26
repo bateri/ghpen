@@ -134,12 +134,9 @@ function list.next_unread(id)
 	return nil
 end
 
--- The groups whose rows are done with: a row that was finished goes to one of them.
-local DONE = { ["issues:Closed"] = true, ["mine:merged"] = true, ["mine:closed"] = true }
-
--- The row after the one `id`, else the one before it, that is not in a group of the finished: where the cursor
--- goes as one is finished. The row (as `panel.show` takes it), or nil where there is none.
-function list.next_open(id)
+-- The row after the one `id`, else the one before it, that `accept` takes (a line, as `{ kind, row, group }`):
+-- where the cursor goes as `id` leaves its place. The row (as `panel.show` takes it), or nil where there is none.
+local function around(id, accept)
 	local at = nil
 	for index, item in L.items do
 		if item.kind == "row" and item.row.id == id then
@@ -149,20 +146,44 @@ function list.next_open(id)
 	if at == nil then
 		return nil
 	end
-	local function open(item)
-		return item.kind == "row" and not DONE[item.group.key]
-	end
 	for index = at + 1, #L.items do
-		if open(L.items[index]) then
+		if accept(L.items[index]) then
 			return L.items[index].row
 		end
 	end
 	for index = at - 1, 1, -1 do
-		if open(L.items[index]) then
+		if accept(L.items[index]) then
 			return L.items[index].row
 		end
 	end
 	return nil
+end
+
+-- The groups whose rows are done with: a row that was finished goes to one of them.
+local DONE = { ["issues:Closed"] = true, ["mine:merged"] = true, ["mine:closed"] = true }
+
+-- The row after the one `id`, else the one before it, that is not in a group of the finished.
+function list.next_open(id)
+	return around(id, function(item)
+		return item.kind == "row" and not DONE[item.group.key]
+	end)
+end
+
+-- The row after the one `id`, else the one before it, in whatever group.
+function list.neighbour_row(id)
+	return around(id, function(item)
+		return item.kind == "row"
+	end)
+end
+
+-- Whether the list has the group `key` in view (one the filter left is not).
+function list.has_group(key)
+	for _, item in L.items do
+		if item.kind == "group" and item.group.key == key then
+			return true
+		end
+	end
+	return false
 end
 
 -- The cursor goes to the row `id` when the list comes next.
@@ -313,6 +334,22 @@ function list.press(event)
 		end
 	end
 	return true
+end
+
+-- A press of the other button on a line of the list: the cursor goes to the line, and the row it is (a head
+-- is not one) comes back, for the menu of what is done with it. nil where the press was not on a row.
+function list.context(event)
+	local hit = b.layout.hit({ x = event.x, y = event.y })
+	if hit == nil or string.sub(hit, 1, 4) ~= "row:" then
+		return nil
+	end
+	local key = string.sub(hit, 5)
+	local index = index_of(key)
+	if index == nil or L.items[index].kind ~= "row" then
+		return nil
+	end
+	put(key)
+	return L.items[index].row
 end
 
 -- The button came up on the line it went down on (`armed`, `over`: the names under the pointer then

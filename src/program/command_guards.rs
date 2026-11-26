@@ -109,6 +109,7 @@ const BUTTONS: &[(&str, &str)] = &[
     ("panel-merge", "merge"),
     ("panel-ready", "ready"),
     ("assign-me", "assign"),
+    ("mark-all", "mark_all"),
     ("diff-back", "back"),
     ("diff-previous", "diff_previous"),
     ("diff-next", "diff_next"),

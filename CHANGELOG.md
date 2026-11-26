@@ -22,7 +22,8 @@
   `Esc` back to the pull request, `Shift+O` opens the files on GitHub. A file GitHub does not diff, or one
   of more than 3000 lines, says so.
 - **The Inbox.** Each notification says why it is there; `U` marks it read and the cursor goes to the next
-  unread one. A pull request or an issue of the Inbox opens in the panel, a discussion opens to read, and a
+  unread one, `Y` takes it out of the Inbox (Done), and Mark all as read (`Shift+U`, or the button at the end
+  of Unread) marks every notification read. The other mouse button on a row offers Mark as read and Done. A pull request or an issue of the Inbox opens in the panel, a discussion opens to read, and a
   release says what it is and opens on GitHub.
 - **Review a pull request.** `V` opens the review: Comment, Approve or Request changes (the arrows
   choose), your words, and `⌘Enter` to send. Beside the button is the `gh pr review` command that does the

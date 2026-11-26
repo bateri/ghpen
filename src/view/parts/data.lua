@@ -134,6 +134,103 @@ function act.mark_read(row)
 	return true
 end
 
+-- Takes the notification of `row` out of the Inbox (Done): GitHub keeps it in its list of the done, and ghpen
+-- does not bring it back. The cursor goes to the row after it (else before it), and the panel, where it was
+-- on this notification, to that row.
+function act.done(row)
+	if row == nil or row.thread == nil then
+		return true
+	end
+	local onward = list.neighbour_row(row.id)
+	local was_open = panel.id() == row.id
+	kit.call("done", { thread = row.thread }, function(_, err)
+		if err then
+			if err.code == "may-have-been-sent" then
+				kit.toast("It may be done. Look at it on GitHub before trying again.", "warn")
+			else
+				kit.toast("It could not be done: " .. (err.message or err.code), "warn")
+			end
+			kit.gather(feel.refused())
+			return true
+		end
+		act.view({})
+		if was_open then
+			if onward ~= nil then
+				list.want(onward.id)
+				panel.show(onward)
+			else
+				panel.close()
+			end
+		end
+		return true
+	end)
+	return true
+end
+
+-- Marks every notification read, up to the moment of the Inbox that is in view: the ones that came after it
+-- stay unread. GitHub does it for all of them, not the ones the list draws.
+function act.mark_all_read()
+	local at = S.snap ~= nil and S.snap.updated or nil
+	if S.marking_all or S.list ~= "inbox" or at == nil then
+		return true
+	end
+	S.marking_all = true
+	kit.call("mark_all_read", { at = at }, function(_, err)
+		S.marking_all = false
+		if err then
+			if err.code == "may-have-been-sent" then
+				kit.toast("It may have gone through. Look at it on GitHub before trying again.", "warn")
+			else
+				kit.toast("They could not be marked as read: " .. (err.message or err.code), "warn")
+			end
+			kit.gather(feel.refused())
+			return true
+		end
+		kit.toast("Marked every notification as read", "ok")
+		act.view({})
+		return true
+	end)
+	return true
+end
+
+-- The menu of what is done with the notification the other button pressed: Mark as read and Done. The menu's
+-- number says which menu a pick is of (one that is gone does nothing). The reply, or nil where the press was not
+-- on a notification.
+local MENU = "row-menu"
+local menu = { serial = 0, id = nil }
+
+function act.row_menu(event)
+	local row = list.context(event)
+	if row == nil or S.list ~= "inbox" or row.thread == nil then
+		return nil
+	end
+	menu.serial += 1
+	menu.id = row.id
+	local entries = {
+		{ key = menu.serial .. "|read", title = "Mark as read", keys = "u", enabled = row.unread == true },
+		{ key = menu.serial .. "|done", title = "Done", keys = "y" },
+	}
+	return kit.u:menu(MENU, entries, { at = { x = event.x, y = event.y } })
+end
+
+-- What a pick of that menu chose. The reply, or nil where it was not the menu's.
+function act.row_menu_pick(action)
+	if action.from ~= MENU or action.kind ~= "menu" then
+		return nil
+	end
+	local serial, what = string.match(action.entry, "^(%d+)|(%a+)$")
+	local item = menu.id ~= nil and list.find(menu.id) or nil
+	if serial == nil or tonumber(serial) ~= menu.serial or item == nil then
+		return true
+	end
+	if what == "read" then
+		return act.mark_read(item.row)
+	elseif what == "done" then
+		return act.done(item.row)
+	end
+	return true
+end
+
 -- Keeps how wide what stands beside the list was left; nothing is waited for.
 function act.panel_width(width)
 	kit.call("panel_width", { width = width })

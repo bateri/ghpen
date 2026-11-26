@@ -38,6 +38,8 @@ local TABLE = {
 	{ id = "ready", title = "Make the draft ready for review", group = "Pull request", keys = { "r" }, when = "readyable" },
 	{ id = "assign", title = "Assign yourself, or unassign me", group = "Pull request", keys = { "a" }, when = "assignable" },
 	{ id = "mark_read", title = "Mark as read", group = "Inbox", keys = { "u" }, when = "unread" },
+	{ id = "done", title = "Done: take it out of the Inbox", group = "Inbox", keys = { "y" }, when = "notified" },
+	{ id = "mark_all", title = "Mark all as read", group = "Inbox", keys = { "shift+u" }, when = "unread_any" },
 	{ id = "copy_id", title = "Copy the reference", group = "Copy", keys = { "mod+shift+i" }, when = "single" },
 	{ id = "copy_branch", title = "Copy the branch name", group = "Copy", keys = { "mod+shift+b" }, when = "pulled" },
 	{ id = "copy_checkout", title = "Copy the checkout command", group = "Copy", keys = {}, when = "pulled" },

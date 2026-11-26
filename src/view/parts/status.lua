@@ -167,6 +167,9 @@ function status.view()
 			if u:target() == nil and commands.enabled(commands.get("mark_read")) then
 				start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }
 			end
+			if u:target() == nil and commands.enabled(commands.get("done")) then
+				start[#start + 1] = { key = "done", words = hint({ "done" }, "done"), priority = 4 }
+			end
 			if u:target() == nil and commands.enabled(commands.get("lists")) then
 				start[#start + 1] = { key = "lists", words = hint({ "lists" }, "more lists"), priority = 5 }
 			end
@@ -188,6 +191,9 @@ function status.view()
 	end
 	if commands.enabled(commands.get("mark_read")) then
 		start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }
+	end
+	if commands.enabled(commands.get("done")) then
+		start[#start + 1] = { key = "done", words = hint({ "done" }, "done"), priority = 4 }
 	end
 	if not typing and commands.enabled(commands.get("lists")) then
 		start[#start + 1] = { key = "lists", words = hint({ "lists" }, S.width < kit.SIZE.beside and "lists" or "more lists"), priority = 5 }

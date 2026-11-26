@@ -1896,6 +1896,201 @@ fn the_rows_of_the_inbox_open_in_the_panel_a_discussion_to_read_and_a_release_to
     assert!(!pressable(&page, "panel-review"));
 }
 
+/// The notifications `gh` was told to take out of the Inbox (Done), as it was told.
+fn dones(gh: &Canned) -> Vec<String> {
+    gh.runs()
+        .into_iter()
+        .filter(|run| run.starts_with("api --method DELETE notifications/threads/"))
+        .collect()
+}
+
+/// How many times `gh` was told to mark every notification read.
+fn all_marks(gh: &Canned) -> usize {
+    gh.runs()
+        .iter()
+        .filter(|run| run.starts_with("api --method PUT notifications"))
+        .count()
+}
+
+/// How many times the notifications were read.
+fn notes_read(gh: &Canned) -> usize {
+    gh.runs()
+        .iter()
+        .filter(|run| run.starts_with("api notifications"))
+        .count()
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn y_takes_a_notification_out_of_the_inbox_once_the_cursor_goes_on_and_a_list_that_lags_does_not_bring_it_back()
+ {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    assert!(said(&page).contains("Y|done"), "{}", said(&page));
+    page.press("y").expect("y");
+    cursor_on(&mut page, "Should a 429 count");
+    page.wait_for(WITHIN, |page| !said(page).contains(AUDIT))
+        .unwrap_or_else(|why| panic!("the row is gone: {why:?}: {}", said(&page)));
+    assert_eq!(
+        dones(&gh),
+        ["api --method DELETE notifications/threads/1001"]
+    );
+    assert_eq!(marks(&gh).len(), 0);
+    // The three that are unread still wait; the tab's dot is lit.
+    assert!(
+        said_of(&page, "Unread, 3").contains("Unread"),
+        "{}",
+        said(&page)
+    );
+    assert!(tab_waits(&page, "Inbox"));
+    // The notifications asked for again while GitHub's list is behind do not bring it back.
+    gh.lag();
+    let asked = notes_read(&gh);
+    page.press("mod+r").expect("refresh");
+    page.wait_for(WITHIN, |_| notes_read(&gh) > asked)
+        .expect("the Inbox is asked again");
+    page.advance(0.8).expect("a moment");
+    assert!(!said(&page).contains(AUDIT), "{}", said(&page));
+    assert_eq!(dones(&gh).len(), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn y_on_a_notification_open_in_the_panel_takes_the_panel_to_the_next_one() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("DESCRIPTION"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    // The keys of the pull request are what they were: D shows its diff, and Esc comes back to it.
+    page.press("d").expect("d");
+    page.wait_for(WITHIN, |page| page.editor_text("diff").is_some())
+        .unwrap_or_else(|why| panic!("the diff: {why:?}: {}", said(&page)));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("DESCRIPTION"))
+        .unwrap_or_else(|why| panic!("the pull request again: {why:?}: {}", said(&page)));
+    assert!(dones(&gh).is_empty());
+    page.press("y").expect("y");
+    page.wait_for(WITHIN, |page| page.says("No: it is a refusal"))
+        .unwrap_or_else(|why| panic!("the discussion is open: {why:?}: {}", said(&page)));
+    cursor_on(&mut page, "Should a 429 count");
+    assert_eq!(dones(&gh).len(), 1);
+    assert!(!said(&page).contains(AUDIT), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_done_that_github_does_not_take_says_so_and_the_row_stays() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    gh.set_writes(Writes::Lost);
+    page.press("y").expect("y");
+    page.wait_for(WITHIN, |page| page.says("It may be done"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.advance(1.0).expect("a moment");
+    assert_eq!(dones(&gh).len(), 1);
+    assert!(said(&page).contains(AUDIT), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn shift_u_and_the_button_mark_every_notification_read_up_to_the_moment_of_the_list() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    assert!(pressable(&page, "mark-all"), "{}", said(&page));
+    assert!(said(&page).contains("Mark all as read"), "{}", said(&page));
+    page.press("shift+u").expect("shift and u");
+    page.wait_for(WITHIN, |_| all_marks(&gh) == 1)
+        .unwrap_or_else(|why| panic!("one call: {why:?}: {}", said(&page)));
+    let bodies = gh.bodies("");
+    let sent: serde_json::Value =
+        serde_json::from_str(bodies.last().expect("a body")).expect("JSON");
+    let at = sent["last_read_at"].as_str().expect("a moment");
+    assert!(
+        at.len() == 20 && at.ends_with('Z') && at.contains('T'),
+        "{at}"
+    );
+    // It says so, every one is read (the group of the unread is gone, the dot is out), and nothing is sent
+    // again.
+    page.wait_for(WITHIN, |page| {
+        page.says("Marked every notification as read")
+    })
+    .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        said_of(page, "Unread, ").is_empty() && !tab_waits(page, "Inbox")
+    })
+    .unwrap_or_else(|why| panic!("they are read: {why:?}: {}", said(&page)));
+    assert!(!pressable(&page, "mark-all"));
+    page.press("shift+u").expect("shift and u");
+    page.advance(0.5).expect("a moment");
+    assert_eq!(all_marks(&gh), 1);
+    // The same from the button.
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    page.click("mark-all").expect("the button");
+    page.wait_for(WITHIN, |_| all_marks(&gh) == 1)
+        .unwrap_or_else(|why| panic!("one call: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| said_of(page, "Unread, ").is_empty())
+        .expect("they are read");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_other_button_on_a_notification_opens_the_menu_of_what_is_done_with_it_and_a_pick_does_it() {
+    let (gh, _session, mut page) = open_inbox(AUDIT);
+    page.right_click("row:r:thread:1002")
+        .expect("the other button");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    assert_eq!(menu_titles(&page), vec!["Mark as read", "Done"]);
+    // The cursor went to the row the button pressed.
+    assert!(
+        cursor(&page).contains("Should a 429 count"),
+        "{}",
+        cursor(&page)
+    );
+    page.pick_titled("Mark as read").expect("the pick");
+    page.wait_for(WITHIN, |_| marks(&gh).len() == 1)
+        .unwrap_or_else(|why| panic!("one mark: {why:?}: {}", said(&page)));
+    assert_eq!(
+        marks(&gh),
+        ["api --method PATCH notifications/threads/1002"]
+    );
+    // A row that is read has Mark as read dim in the menu; Done does it.
+    page.right_click("row:r:thread:1005")
+        .expect("the other button");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .expect("the menu");
+    let dim: Vec<bool> = page
+        .menu()
+        .expect("a menu")
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            pencere_view::MenuEntry::Item { enabled, .. } => Some(*enabled),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dim, vec![false, true]);
+    page.pick_titled("Done").expect("the pick");
+    page.wait_for(WITHIN, |_| dones(&gh).len() == 1)
+        .unwrap_or_else(|why| panic!("one done: {why:?}: {}", said(&page)));
+    assert_eq!(
+        dones(&gh),
+        ["api --method DELETE notifications/threads/1005"]
+    );
+    page.wait_for(WITHIN, |page| {
+        !said(page).contains("Show the plan limit on the usage page")
+    })
+    .unwrap_or_else(|why| panic!("the row is gone: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_other_button_on_a_pull_request_of_another_list_opens_no_menu() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.right_click("row:r:acme/api#231")
+        .expect("the other button");
+    page.advance(0.4).expect("a moment");
+    assert!(page.menu().is_none(), "{}", said(&page));
+    assert!(!pressable(&page, "mark-all"));
+}
+
 /// The panel of the pull request `#235` of the Inbox, whose conversation is there.
 fn open_235() -> (Arc<Canned>, Arc<Session>, Page) {
     let (gh, session, mut page) = open_inbox(AUDIT);

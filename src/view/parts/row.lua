@@ -4,9 +4,10 @@
 -- title that gives way, the checks, the word that says why the row is where it is, and the date.
 
 local kit = require("../lib/kit")
+local commands = require("./commands")
 local icons = require("./icons")
 
-local b, u, SIZE = kit.b, kit.u, kit.SIZE
+local b, u, S, SIZE = kit.b, kit.u, kit.S, kit.SIZE
 
 local row = {}
 
@@ -70,6 +71,16 @@ function row.group(item, look)
 	end
 	inner:child(b.text(group.name):weight(700):color(group.folded and "dim" or "foreground"):no_shrink())
 	inner:child(b.text(tostring(group.count)):text_size(SIZE.small):color("dim"):no_shrink())
+	if group.key == "inbox:unread" then
+		-- At its end, the whole of what U does for one: every notification, not only the ones drawn.
+		inner:child(b.spacer())
+		inner:child(kit.button("mark-all", "Mark all as read", {
+			small = true,
+			suffix = commands.label("mark_all"),
+			busy = S.marking_all,
+			tip = "Mark all your notifications read on GitHub, not only the ones listed here",
+		}))
+	end
 	return b.div():h(SIZE.row + SIZE.group_gap):pt(SIZE.group_gap):px(9):no_shrink():child(inner)
 end
 

@@ -196,6 +196,15 @@ commands.when.unread = function()
 	local row = current_row()
 	return commands.when.list() and S.list == "inbox" and row ~= nil and row.unread == true and not head.typing()
 end
+-- A notification under the cursor of the Inbox, read or not: Done is for it.
+commands.when.notified = function()
+	local row = current_row()
+	return commands.when.list() and S.list == "inbox" and row ~= nil and row.thread ~= nil and not head.typing()
+end
+-- The Inbox with a notification unread in view: Mark all as read is for the whole of them.
+commands.when.unread_any = function()
+	return commands.when.list() and S.list == "inbox" and list.has_group("inbox:unread") and not head.typing()
+end
 commands.when.signed_out = function()
 	return S.screen == "signed_out" and not modal()
 end
@@ -308,6 +317,10 @@ local function command(id)
 		return finish.assign(panel.info(), panel.detail())
 	elseif id == "mark_read" then
 		return act.mark_read(current_row())
+	elseif id == "done" then
+		return act.done(current_row())
+	elseif id == "mark_all" then
+		return act.mark_all_read()
 	elseif id == "diff_previous" then
 		return diff.step(-1)
 	elseif id == "diff_next" then
@@ -591,6 +604,8 @@ local function press(id)
 		act.go(string.sub(id, 5))
 	elseif id == "help-close" then
 		help.hide()
+	elseif id == "mark-all" then
+		return act.mark_all_read()
 	end
 	return true
 end
@@ -609,6 +624,9 @@ local function on_action(action)
 	end
 	if reply == nil then
 		reply = help.action(action)
+	end
+	if reply == nil then
+		reply = act.row_menu_pick(action)
 	end
 	if reply == nil then
 		reply = finish.action(action, panel.info(), panel.detail())
@@ -826,6 +844,9 @@ local function handle(event)
 		S.armed = (event.button or "left") == "left" and over or nil
 		if not taken and S.screen == "list" and not modal() and list.press(event) then
 			reply = b.merge(reply, true)
+		elseif not taken and S.screen == "list" and not modal() and event.button == "right" then
+			-- (The other button on a notification: the menu of what is done with it.)
+			reply = b.merge(reply, act.row_menu(event))
 		end
 	elseif kind == "release" then
 		local armed = S.armed

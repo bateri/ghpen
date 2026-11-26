@@ -36,6 +36,8 @@ local S = {
 	folds = {},
 	-- Calls out that the person waits on.
 	refreshing = false,
+	-- Mark all as read is on its way.
+	marking_all = false,
 	-- What is said for a moment (a copy was made): the library's toasts.
 	toasts = {},
 }
