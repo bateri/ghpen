@@ -100,6 +100,18 @@ job). Result: `lines` (at most 40, from eight before the first line that says so
 runner's time stamps, colours and group marks taken off, a line cut at 240 characters) and `more` (there
 is more of the log before or after them). At most 8 MiB of the log is read.
 
+### `diff`
+
+The change of one file of a pull request. Params: `repo`, `number`, `path` (the file's path in the pull
+request: it is looked for in GitHub's list of the files, three pages of a hundred at the most, and is never
+an argument of a command). Result: `path`, `status` (`added`, `modified`, `removed`, `renamed`...),
+`additions`, `deletions`, `previous` (the path it had, where it was renamed), `tooLarge` and `lines`. A
+line is `kind` (`hunk`, the `@@` line; `add`; `del`; `ctx`; `note`, the words of `\ No newline at end of
+file`), `old` and `new` (the numbers the line had before and has after, where it has them) and `text`
+(without the `+` or `-`, cut at 600 characters). GitHub gives no patch for a file it does not diff (too
+large, binary), and a patch of more than 3000 lines or 256 KiB is not told: `tooLarge` is `true` and
+`lines` is empty. A path that is not in the pull request is a failure (`unavailable`).
+
 ### `folder_repo`
 
 The repository of the folder the pen was opened in, where it is one of GitHub's: `gh repo view` there.

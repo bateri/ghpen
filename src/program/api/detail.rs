@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{Failure, call};
 use crate::github::validate;
 use crate::model::detail::{IssueDetail, PullDetail};
+use crate::model::diff::FileDiff;
 use crate::session::Session;
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +79,30 @@ fn failure_log(session: &Session, params: Job) -> Result<Excerpt, Failure> {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Change {
+    repo: String,
+    number: u64,
+    /// The file's path in the pull request: it is looked for in GitHub's list, never an argument.
+    path: String,
+}
+
+fn diff(session: &Session, params: Change) -> Result<FileDiff, Failure> {
+    which(&Which {
+        repo: params.repo.clone(),
+        number: params.number,
+    })?;
+    if params.path.is_empty() || params.path.chars().count() > 1024 {
+        return Err(Failure::BadParams(
+            "path is 1 to 1024 characters".to_owned(),
+        ));
+    }
+    session
+        .file_diff(&params.repo, params.number, &params.path)
+        .map_err(Failure::Unavailable)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Nothing {}
 
 #[derive(Serialize)]
@@ -96,5 +121,6 @@ pub fn calls(options: Options, session: &Arc<Session>) -> Options {
     let options = call(options, session, "pull", pull);
     let options = call(options, session, "issue", issue);
     let options = call(options, session, "failure_log", failure_log);
+    let options = call(options, session, "diff", diff);
     call(options, session, "folder_repo", folder_repo)
 }

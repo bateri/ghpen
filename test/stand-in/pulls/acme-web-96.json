@@ -14,8 +14,8 @@
     "reviewDecision": "APPROVED",
     "headRefName": "ada/pr-96",
     "baseRefName": "main",
-    "additions": 86,
-    "deletions": 61,
+    "additions": 2496,
+    "deletions": 1367,
     "viewerDidAuthor": true,
     "author": {
      "login": "ada"
@@ -68,7 +68,7 @@
      }
     },
     "files": {
-     "totalCount": 2,
+     "totalCount": 3,
      "nodes": [
       {
        "path": "src/settings/page.tsx",
@@ -80,6 +80,12 @@
        "path": "src/router.tsx",
        "additions": 6,
        "deletions": 1,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "web/package-lock.json",
+       "additions": 2410,
+       "deletions": 1306,
        "changeType": "MODIFIED"
       }
      ]

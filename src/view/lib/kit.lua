@@ -46,14 +46,25 @@ local SIZES = SIZE
 -- --- What the page does is gathered into one reply ----------------------------------------------
 
 local gathered = nil
+-- The colouring of an editor's language (`@pencere/syntax`), by the editor's name: what each has for its
+-- editor goes out with every reply, before the page's own (they were made against the text as it was).
+local syntaxes = {}
 
 local function gather(reply)
 	gathered = b.merge(gathered, reply)
 end
 
--- The reply of a way into the page: `reply` with what was gathered.
+-- The reply of a way into the page: `reply` with what was gathered and what the languages have for their
+-- editors.
 local function take(reply)
-	local out = gathered
+	local out = nil
+	for name, syntax in syntaxes do
+		local asks = syntax:asks()
+		if #asks > 0 then
+			out = b.merge(out, { editor = { [name] = asks } })
+		end
+	end
+	out = b.merge(out, gathered)
 	gathered = nil
 	return b.merge(out, reply)
 end
@@ -209,6 +220,7 @@ return {
 	act = act,
 	has = has,
 	gather = gather,
+	syntaxes = syntaxes,
 	take = take,
 	call = call,
 	icon = icon,

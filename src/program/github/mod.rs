@@ -9,6 +9,7 @@
 //!   validate  what may stand in an argument
 
 pub mod detail;
+pub mod diff;
 pub mod exec;
 pub mod log;
 pub mod queries;

@@ -97,6 +97,28 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     opened(&mut page, "Blocked: 1 check failing")?;
     save(&page, &fonts, Palette::Dark, "narrow-pr.png");
 
+    // The diff of a file, in a dark and a light terminal; and a file GitHub does not diff (the last of the
+    // pull request that conflicts).
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.click("file:1")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })?;
+    page.advance(0.6)?;
+    save(&page, &fonts, Palette::Dark, "diff.png");
+    save(&page, &fonts, Palette::Light, "light-diff.png");
+    let mut page = lists(BIG, &fonts)?;
+    page.press("j")?;
+    opened(&mut page, "Conflicts with main must be resolved")?;
+    page.click("file:3")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("This diff is too large to show here")
+    })?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "diff-large.png");
+
     // One of the person's own that is ready to merge: the conversation, and no check to look at.
     let mut page = lists(BIG, &fonts)?;
     for _ in 0..4 {

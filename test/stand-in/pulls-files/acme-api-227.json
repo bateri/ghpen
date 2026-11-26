@@ -1,0 +1,18 @@
+[
+ {
+  "filename": "src/api/errors.rs",
+  "status": "modified",
+  "additions": 18,
+  "deletions": 2,
+  "changes": 20,
+  "patch": "@@ -1,4 +1,8 @@\n // src/api/errors.rs\n-removed line 1\n-removed line 2\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+ },
+ {
+  "filename": "tests/errors.rs",
+  "status": "added",
+  "additions": 24,
+  "deletions": 0,
+  "changes": 24,
+  "patch": "@@ -1,2 +1,8 @@\n // tests/errors.rs\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+ }
+]

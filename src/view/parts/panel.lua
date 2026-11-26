@@ -6,6 +6,7 @@
 
 local kit = require("../lib/kit")
 local commands = require("./commands")
+local diff = require("./diff")
 local icons = require("./icons")
 local issue = require("./issue")
 local list = require("./list")
@@ -269,7 +270,7 @@ end
 
 -- What the pull request part of the panel asks of the panel.
 local host = {
-	files_open = false,
+	files_open = true,
 	label = function(id)
 		return commands.label(id)
 	end,
@@ -467,6 +468,14 @@ function panel.press(id)
 		return true
 	elseif id == "panel-github" then
 		return P.open ~= nil and P.open.url ~= nil and { link = P.open.url } or true
+	elseif string.sub(id, 1, 5) == "file:" then
+		-- A file of the pull request: its diff has the pane.
+		local detail = panel.detail()
+		local index = tonumber(string.sub(id, 6))
+		if P.open ~= nil and detail ~= nil and detail.files ~= nil and index ~= nil then
+			return diff.show(P.open, detail.files, index)
+		end
+		return true
 	elseif id == "panel-unresolved" then
 		panel.to_conversation()
 		return true

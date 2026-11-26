@@ -3,6 +3,7 @@
 //! the page, GitHub's wire or `gh`.
 
 pub mod detail;
+pub mod diff;
 pub mod groups;
 pub mod issue;
 pub mod names;

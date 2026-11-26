@@ -166,6 +166,80 @@ fn the_view_call_takes_a_list_a_filter_and_the_groups_folded_and_refuses_the_res
 }
 
 #[test]
+fn the_diff_call_reads_one_file_of_the_list_of_files_and_the_path_is_never_an_argument() {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .call(
+                "diff",
+                json!({ "repo": "acme/api", "number": 231, "path": "src/api/limits.rs" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/web", "number": 96, "path": "web/package-lock.json" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/api", "number": 231, "path": "no/such/file.rs" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/api; rm", "number": 231, "path": "a" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/api", "number": 0, "path": "a" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/api", "number": 231, "path": "" }),
+            )
+            .call(
+                "diff",
+                json!({ "repo": "acme/api", "number": 231, "path": "a", "ref": "x" }),
+            ),
+    );
+    let file = heard[0].result();
+    assert_eq!(file["path"], "src/api/limits.rs", "{:?}", heard[0]);
+    assert_eq!(file["additions"], 120);
+    assert_eq!(file["tooLarge"], false);
+    let lines = file["lines"].as_array().expect("lines");
+    assert_eq!(lines[0]["kind"], "hunk");
+    assert_eq!(lines[1]["kind"], "ctx");
+    assert_eq!(lines[1]["old"], 1);
+    assert_eq!(lines[1]["new"], 1);
+    assert_eq!(lines[3]["kind"], "del");
+    assert_eq!(lines[3]["text"], "use crate::config::LIMIT;");
+    assert!(lines[3].get("new").is_none(), "{}", lines[3]);
+    // A file GitHub gives no patch for is told as one that is too large, with no lines.
+    assert_eq!(heard[1].result()["tooLarge"], true, "{:?}", heard[1]);
+    assert_eq!(heard[1].result()["lines"].as_array().map(Vec::len), Some(0));
+    // A file that is not in the pull request is a failure that says so; the rest are refused.
+    assert!(heard[2].failed("unavailable"), "{:?}", heard[2]);
+    for refused in &heard[3..] {
+        assert!(refused.failed("bad-params"), "{refused:?}");
+    }
+    // What was run: the files of a pull request, read; the path is looked for in them, never run.
+    let calls = home.calls();
+    let reads: Vec<String> = calls
+        .iter()
+        .map(|call| call.argv.join(" "))
+        .filter(|words| words.contains("/pulls/"))
+        .collect();
+    assert!(!reads.is_empty(), "{calls:?}");
+    for words in &reads {
+        assert!(
+            words.starts_with("api repos/acme/") && words.contains("/files?per_page=100&page="),
+            "{words}"
+        );
+        assert!(
+            !words.contains("limits.rs") && !words.contains("package-lock"),
+            "{words}"
+        );
+    }
+}
+
+#[test]
 fn a_call_the_program_does_not_know_is_not_found() {
     let home = Home::new();
     let heard = home.ask(&Script::new().call("mutate", json!({})));

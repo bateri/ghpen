@@ -135,6 +135,15 @@ function status.view()
 	return line({ start = start, finish = status.finish() })
 end
 
+-- The line of the diff of a file: the editor's keys read it.
+function status.diff()
+	local start = {}
+	start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "scroll"), priority = 8 }
+	start[#start + 1] = { key = "page", words = keyed({ "space" }, "page down"), priority = 6 }
+	start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+	return line({ start = start, finish = status.finish() })
+end
+
 -- The line where there is no list: Tab goes on, Check again is `⌘R`.
 function status.empty()
 	return line({ start = { { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 } } })

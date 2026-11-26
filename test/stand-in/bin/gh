@@ -121,6 +121,19 @@ repo)
 	;;
 api)
 	case "${2-}" in
+	repos/*/pulls/*/files\?*)
+		# The files of a pull request, a hundred to a page: the first page has them all, the next none.
+		path="${2%%\?*}"
+		slug="${path#repos/}"
+		repo="${slug%%/pulls/*}"
+		number="${slug#*/pulls/}"
+		number="${number%%/*}"
+		case "$2" in
+		*page=1) cat "$here/pulls-files/$(echo "$repo" | tr / -)-$number.json" ;;
+		*) echo "[]" ;;
+		esac
+		exit 0
+		;;
 	repos/*/actions/jobs/*/logs)
 		cat "$here/job-log.txt"
 		exit 0

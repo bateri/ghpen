@@ -220,6 +220,28 @@ impl Gh for Canned {
         if args.len() == 2 && args[0] == "api" && args[1].contains("/actions/jobs/") {
             return ran(true, JOB_LOG, "");
         }
+        if args.len() == 2
+            && args[0] == "api"
+            && args[1].contains("/pulls/")
+            && args[1].contains("/files?")
+        {
+            // The files of a pull request, a hundred to a page: the first has them all, the next none.
+            let path = args[1].split('?').next().unwrap_or_default();
+            let mut parts = path.trim_start_matches("repos/").split("/pulls/");
+            let repo = parts.next().unwrap_or_default().replace('/', "-");
+            let number = parts.next().unwrap_or_default().trim_end_matches("/files");
+            if !args[1].ends_with("page=1") {
+                return ran(true, "[]", "");
+            }
+            let file = format!(
+                "{}/test/stand-in/pulls-files/{repo}-{number}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            return match std::fs::read_to_string(file) {
+                Ok(text) => ran(true, &text, ""),
+                Err(_) => ran(false, "", "gh: Not Found (HTTP 404)\n"),
+            };
+        }
         if args.starts_with(&["repo", "view"]) {
             return ran(true, "acme/api\n", "");
         }
@@ -843,4 +865,111 @@ fn the_line_of_unresolved_conversations_is_there_where_there_are_none() {
     open_panel(&mut page, "#227", "No unresolved conversations");
     assert!(page.says("Ready to merge"), "{}", said(&page));
     assert!(!pressable(&page, "panel-unresolved"), "{}", said(&page));
+}
+
+/// Opens the diff of the file `index` of the pull request on `on`, from the Files of its panel.
+fn open_diff(page: &mut Page, on: &str, ready: &str, index: usize) {
+    open_panel(page, on, ready);
+    page.click(&format!("file:{index}")).expect("a file");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_file_opens_its_diff_over_the_pane_and_the_files_step_with_p_and_n() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 1);
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })
+    .unwrap_or_else(|why| panic!("the diff is in the editor: {why:?}; {}", said(&page)));
+    // The document is the code, with nothing of the diff's marks in it; the hunks' heads are lines of it.
+    let text = page.editor_text("diff").expect("the document");
+    assert!(text.contains("use crate::plans::Plan;"), "{text}");
+    assert!(!text.contains("+use crate"), "{text}");
+    assert!(!text.contains("-use crate"), "{text}");
+    assert!(text.contains("@@ -1,8 +1,10 @@"), "{text}");
+    // The list and its head are not on the page; what is: the way back, the file, the others, GitHub.
+    for words in [
+        "Back",
+        "limits.rs",
+        "+120",
+        "Previous file",
+        "Next file",
+        "Open on GitHub",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    assert!(!page.says("My pull requests"), "{}", said(&page));
+    assert!(!page.says("Filter"), "{}", said(&page));
+    // The numbers and the marks are text the editor draws, and the language's colours and the grounds of
+    // the lines are in layers of its own.
+    let buffer = page.editor("diff").expect("the editor");
+    assert!(buffer.has_widgets());
+    assert!(buffer.layer_names().iter().any(|name| name == "diff"));
+    // The space bar reads on, a page at a time, as it does in the panel.
+    let at = page.editor("diff").expect("the editor").main().head;
+    page.press("space").expect("space");
+    page.advance(0.3).expect("a moment");
+    assert!(
+        page.editor("diff").expect("the editor").main().head > at,
+        "the space bar moves the caret a page down"
+    );
+    // The first file has nothing before it.
+    assert!(!pressable(&page, "diff-previous"), "{}", said(&page));
+    assert!(pressable(&page, "diff-next"));
+    // N is the next file, P the one before it.
+    page.press("n").expect("n");
+    page.wait_for(WITHIN, |page| page.says("mod.rs"))
+        .unwrap_or_else(|why| panic!("the next file: {why:?}; {}", said(&page)));
+    assert!(pressable(&page, "diff-previous"));
+    page.press("p").expect("p");
+    page.wait_for(WITHIN, |page| page.says("limits.rs"))
+        .unwrap_or_else(|why| panic!("the first file again: {why:?}; {}", said(&page)));
+    // Esc goes back to the pull request, which is where it was left.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("back: {why:?}; {}", said(&page)));
+    assert!(!page.says("Previous file"), "{}", said(&page));
+    assert!(page.says("My pull requests"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn lines_selected_in_a_diff_are_copied_as_code_with_no_marks_or_numbers() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_diff(&mut page, "#231", "Blocked: 1 check failing", 1);
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })
+    .expect("the diff is in the editor");
+    let text = page.editor_text("diff").expect("the document");
+    let first = text.find("use crate::plans::Plan;").expect("a line added");
+    let last =
+        text.find("use crate::store::Store;").expect("the next") + "use crate::store::Store;".len();
+    page.select("diff", first, last).expect("select");
+    page.press("cmd+c").expect("copy");
+    assert_eq!(
+        page.pasteboard(),
+        Some("use crate::plans::Plan;\nuse crate::store::Store;")
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_file_github_does_not_diff_says_so_and_the_buttons_that_have_nowhere_to_go_are_dim() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("j").expect("j");
+    open_diff(&mut page, "#96", "Conflicts with main must be resolved", 3);
+    page.wait_for(WITHIN, |page| {
+        page.says("This diff is too large to show here")
+    })
+    .unwrap_or_else(|why| panic!("too large: {why:?}; {}", said(&page)));
+    assert!(page.says("package-lock.json"), "{}", said(&page));
+    // The last file has none after it; GitHub has the whole of it.
+    assert!(pressable(&page, "diff-previous"));
+    assert!(!pressable(&page, "diff-next"));
+    assert!(pressable(&page, "diff-github"));
+    assert!(page.editor("diff").is_none());
 }

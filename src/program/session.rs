@@ -15,6 +15,7 @@ use crate::github::log;
 use crate::github::read::{self, Mine, Reviewing};
 use crate::github::{Client, Problem, queries};
 use crate::model::detail::{IssueDetail, PullDetail};
+use crate::model::diff::FileDiff;
 use crate::model::issue::Issue;
 use crate::model::note::Note;
 use crate::model::pull::Pull;
@@ -393,6 +394,16 @@ impl Session {
     /// The words that say why not.
     pub fn issue(&self, repo: &str, number: u64) -> Result<IssueDetail, String> {
         let answer = self.shared.client.issue(repo, number, &|| false);
+        self.noted(answer)
+    }
+
+    /// The change of `path` in the pull request `number` of `repo`.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn file_diff(&self, repo: &str, number: u64, path: &str) -> Result<FileDiff, String> {
+        let answer = self.shared.client.file_diff(repo, number, path, &|| false);
         self.noted(answer)
     }
 

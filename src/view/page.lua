@@ -5,6 +5,7 @@
 local kit = require("./lib/kit")
 local commands = require("./parts/commands")
 local data = require("./parts/data")
+local diff = require("./parts/diff")
 local head = require("./parts/head")
 local help = require("./parts/help")
 local list = require("./parts/list")
@@ -33,13 +34,17 @@ local function listed()
 	return commands.when.list() and not S.covered
 end
 commands.when.helpable = function()
-	return S.screen == "list" and not modal()
+	return (S.screen == "list" or S.screen == "diff") and not modal()
 end
 commands.when.keyed = function()
 	return S.screen ~= "boot" and not modal()
 end
 commands.when.chord = function()
-	return S.screen == "list" and not modal()
+	return (S.screen == "list" or S.screen == "diff") and not modal()
+end
+-- The diff of a file has the pane.
+commands.when.diffing = function()
+	return S.screen == "diff" and not modal()
 end
 commands.when.idle = function()
 	return commands.when.list() and not head.typing()
@@ -69,6 +74,9 @@ commands.when.single = function()
 	return commands.when.list() and current_row() ~= nil
 end
 commands.when.linkable = function()
+	if S.screen == "diff" then
+		return commands.when.diffing() and diff.url() ~= nil
+	end
 	local row = current_row()
 	return commands.when.list() and row ~= nil and row.url ~= nil and row.url ~= "" and not head.typing()
 end
@@ -121,8 +129,18 @@ local function command(id)
 	elseif id == "unfold" then
 		list.fold(false)
 	elseif id == "link" then
+		if S.screen == "diff" then
+			local url = diff.url()
+			return url ~= nil and { link = url } or true
+		end
 		local row = current_row()
 		return row ~= nil and { link = row.url } or true
+	elseif id == "diff_previous" then
+		return diff.step(-1)
+	elseif id == "diff_next" then
+		return diff.step(1)
+	elseif id == "diff_close" then
+		return diff.close()
 	elseif id == "copy_id" then
 		local row = current_row()
 		return row ~= nil and { copy = row.id } or true
@@ -142,6 +160,9 @@ local function command(id)
 	elseif id == "filter" then
 		return head.focus()
 	elseif id == "refresh" then
+		if S.screen == "diff" then
+			return diff.refresh()
+		end
 		act.refresh()
 	elseif id == "copy_login" then
 		return { copy = screens.LOGIN }
@@ -269,9 +290,14 @@ local function render(size, now, reduce_motion)
 	u:begin(size, now, reduce_motion)
 	S.now, S.width, S.height = now, size.w, size.h
 	S.screen = screen()
-	if S.screen ~= "list" then
-		panel.close()
+	if S.screen == "list" and diff.is_open() then
+		S.screen = "diff"
 	end
+	if S.screen ~= "list" and S.screen ~= "diff" then
+		panel.close()
+		diff.close()
+	end
+	diff.begin()
 	panel.begin()
 	S.panel_open = S.screen == "list" and panel.is_open()
 	-- The panel has the whole pane (it is too narrow for the list beside it): the list and its head are not
@@ -291,6 +317,11 @@ local function render(size, now, reduce_motion)
 	elseif S.screen == "signed_out" then
 		root:child(screens.signed_out())
 		root:child(status.connect())
+	elseif S.screen == "diff" then
+		root:child(diff.view())
+		root:child(status.diff():no_shrink())
+		palette.view(root)
+		help.view(root)
 	else
 		root:child(listing())
 		-- (The line of keys is as high as it is whatever the list is long: it does not give way.)
@@ -312,7 +343,10 @@ end
 -- --- What the person does ------------------------------------------------------------------------------
 
 local function press(id)
-	local taken = panel.press(id)
+	local taken = diff.press(id)
+	if taken == nil then
+		taken = panel.press(id)
+	end
 	if taken ~= nil then
 		return taken
 	end
@@ -407,7 +441,7 @@ local function key(event)
 	then
 		return press(target)
 	end
-	if S.screen == "list" and help.is_open() then
+	if (S.screen == "list" or S.screen == "diff") and help.is_open() then
 		return help.key(event)
 	end
 	if S.screen == "signed_out" or S.screen == "missing" then
@@ -493,6 +527,11 @@ local function handle(event)
 	local reply, actions, taken = u:handle(event)
 	for _, action in actions do
 		reply = b.merge(reply, on_action(action))
+	end
+	-- What the editor of the diff tells: its language's colours are made against it, and the numbers and
+	-- the grounds of its lines are laid once its text is loaded.
+	if event.editor == diff.EDITOR then
+		reply = b.merge(reply, diff.event(event))
 	end
 	-- A link in the words of someone else, clicked.
 	if panel.is_open() and (kind == "press" or kind == "release") then

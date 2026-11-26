@@ -14,6 +14,12 @@
   lines around its error, not the whole log. The panel follows the cursor, is sized by its edge, and where
   the pane is too narrow for both it has the pane (`j` and `k` go to the next pull request). An issue
   shows its labels, assignees, milestone, sub-issues and the pull request that closes it.
+- **The diff of a file.** A file of the pull request opens its diff over the pane: the code as it is in the
+  file, coloured by its language, with the numbers before and after and a mark for what was added or
+  taken away beside each line, and the added and taken away lines on a ground of their own. Selecting and
+  copying give the code, not the marks or the numbers. `P` and `N` go to the file before and after,
+  `Esc` back to the pull request, `Shift+O` opens the files on GitHub. A file GitHub does not diff, or one
+  of more than 3000 lines, says so.
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
   repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
   Esc goes back to the list you came from.
