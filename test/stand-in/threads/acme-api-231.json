@@ -1,0 +1,59 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "reviewThreads": {
+     "nodes": [
+      {
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/api/limits.rs",
+       "line": 42,
+       "comments": {
+        "nodes": [
+         {
+          "author": {
+           "login": "deniz"
+          },
+          "body": "Does the window reset on deploy? The counter lives in Redis, so I think it should not."
+         },
+         {
+          "author": {
+           "login": "ada"
+          },
+          "body": "It does not reset: the key carries the window start."
+         }
+        ]
+       }
+      },
+      {
+       "isResolved": false,
+       "isOutdated": true,
+       "path": "src/api/limits.rs",
+       "line": 77,
+       "comments": {
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "body": "Can this be a const?"
+         }
+        ]
+       }
+      },
+      {
+       "isResolved": true,
+       "isOutdated": false,
+       "path": "x",
+       "line": 1,
+       "comments": {
+        "nodes": []
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

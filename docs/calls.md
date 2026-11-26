@@ -30,7 +30,8 @@ if it has not begun (listening to the topic `lists` begins it too). Params: none
 Result: `version` (ghpen's), `gh` (`present` or `missing`: whether `gh` is in the `PATH`), `inBateri`
 (ghpen runs in a pane of bateri, where a pane can be made), `noPane` (why a pane cannot be made here,
 or `null`), `panel` (how wide the person last left what stands beside the list, points, or `null`) and
-`list` (the list the person last looked at, or `null`).
+`list` (the list the person last looked at, or `null`) and `work` (what the last start chose, for the form
+of Work on: `agent`, `folder`, `place`, each `null` until one was started).
 
 ### `view`
 
@@ -71,7 +72,9 @@ notification says), `unread` and `thread`. A member that does not apply to a kin
 One pull request in full, for the panel beside the list. Params: `repo` (`owner/name`, what GitHub
 allows of each) and `number` (1 or more). Result: `nodeId`, `id` (`owner/name#number`), `repo`, `number`,
 `title`, `url`, `state` (`open`, `draft`, `merged` or `closed`), `author`, `head`, `base`, `mine` (the person
-opened it), `merge` (one sentence: why it cannot be merged yet, or that it can; `Merged`, `Closed without
+opened it), `outside` (left out unless the person who wrote it has not written to the project before: a
+first-time contributor), `conflicting` (left out unless it cannot be merged as it is, its branch and the
+base having changes that meet), `merge` (one sentence: why it cannot be merged yet, or that it can; `Merged`, `Closed without
 merging`, `This is a draft`, `Conflicts with main must be resolved`, `Blocked: 1 check failing, changes
 requested` (what stops it: a check that failed, a change asked for; a check still running is not said
 beside them), `Waiting: review required, 1 check running` (what is waited for), `Checking whether it can
@@ -93,7 +96,7 @@ oldest first, at most 30: `kind` (`comment` or `review`), `author`, `at`, `state
 ### `issue`
 
 One issue in full. Params and the first members as `pull`; then `state` (`open` or `closed`), `author`,
-`labels` (`name`, `color`), `assignees`, `status` and `milestone` (left out where there are none), `body`,
+`outside` (as in `pull`), `labels` (`name`, `color`), `assignees`, `status` and `milestone` (left out where there are none), `body`,
 `bodyCut`, `conversation`, `subIssues` and `pulls` (the pull requests that close it): each `repo`, `number`,
 `title`, `state`. The last two are asked after the rest, and are empty where GitHub does not tell them.
 
@@ -122,6 +125,43 @@ Writes a review of a pull request (`addPullRequestReview`). Params: `id` (the `n
 `verdict` (`comment`, `approve` or `changes`: no other, and never a dismissal) and `body` (an approval may
 have none; a comment or a request for changes needs words; at most 65536 characters). Result:
 `{ ok: true }`.
+
+### `work_options`
+
+What can be chosen to start an agent, asked once for each form of Work on. Params: none. Result: `agents`
+(the ones installed, in the order the form lists them: `id` (`claude`, `codex`, `cursor`) and `name`),
+`unavailable` (why nothing can be started here, or `null`: ghpen is not in a pane of bateri, `bateri` is
+not in the `PATH`, or no agent is installed) and `folder`: `name` (the folder ghpen began in) and `repo`
+(the repository of GitHub's that folder is, `owner/name`, or `null`).
+
+### `work_start`
+
+Hands a pull request or an issue to an agent in a new pane of bateri. Params: `repo`, `number`, `kind`
+(`pull` or `issue`), `agent` (`claude`, `codex` or `cursor`), `folder` (`here`: the folder ghpen is in, which
+has to be the repository of the work; or `worktree`: the agent makes a worktree, as the project's own rules
+say), `place` (`split`: a pane to the right of this one; or `tab`), `task` (a pull request only: `fix-checks`,
+`conflicts`, `comments`, `review` or `continue`) and `prompt` (what the person wrote for the agent, at most
+4000 characters, no control character but the end of a line and the tab). Result: `pane` (the id bateri
+gave) and `context` (the file the agent was told to read).
+
+The program asks GitHub, as reads, for the pull request or the issue, the conversations that are not
+resolved and the lines of up to three failed checks; writes them to a file in
+`$XDG_STATE_HOME/ghpen/work/<time>-<repo>-<number>/context.md` (the folder `0700`, the file `0600`, put away
+after 14 days), framed as written by other people; and makes the pane running the agent with a prompt that
+is ghpen's own sentences: the place of the file, the task, `gh pr checkout n -R repo`, the worktree rule and,
+last, after a line that says whose they are, the person's own words. Nothing of what others wrote on
+GitHub is in a command line but the title, as one word of Claude's session name (`--name=`); no flag lets
+the agent past its questions. A pull request of another repository than the folder's is worked on in a new
+worktree: the prompt says to look for the repository beside the folder, or to take it with `gh repo clone`.
+Errors: `unavailable` where nothing can be started (the words of `work_options`, or bateri's own where it
+said no, or where GitHub did not answer). What was chosen is kept in `prefs.json`; the same call twice
+starts two agents (the page does not press it twice).
+
+### `go_to_agent`
+
+Takes the keyboard to the pane of the agent at work on a pull request or an issue. Params: `id`
+(`owner/name#number`). Result: `{}`. Errors: `unavailable` where no agent is at work on it, or bateri said
+why not (it moves the keyboard only from the pane the person types in).
 
 ### `failure_log`
 
@@ -178,4 +218,10 @@ asks `view` again when it does), `link` (`unknown`, `missing`, `signed-out` or `
 (what `gh` said where the person is not signed in, or `null`), `login` (who the person is, or `null`),
 `signingIn` (a pane of `sign_in` is open), `paused` (where GitHub asked to wait: `{ until }`, or `null`;
 nothing is asked until then, or until `refresh`) and `dots` (`reviews`: a review is asked of the person
-directly; `inbox`: a notification is unread).
+directly; `inbox`: a notification is unread) and `working` (the agents at work, by the reference of what they
+work on, `owner/name#number`: `agent` (`Claude`, `Codex`, `Cursor`) and `idle` (it has written nothing for
+10 seconds: it is done, or it waits for the person: which of them cannot be told)).
+
+The agents are found in the panes of bateri, when ghpen is in one: a pane that runs an agent and is named for
+a pull request or an issue is an agent at work on it, whoever started it; of two on one, the one started
+last. The panes are looked at every 3 seconds, and the page is told only where something changed.

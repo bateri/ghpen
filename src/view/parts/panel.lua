@@ -8,6 +8,7 @@ local kit = require("../lib/kit")
 local commands = require("./commands")
 local diff = require("./diff")
 local review = require("./review")
+local work = require("./work")
 local comment = require("./comment")
 local icons = require("./icons")
 local issue = require("./issue")
@@ -147,9 +148,13 @@ function panel.show(row)
 	P.want = nil
 	if changed then
 		kit.scroll_to(SCROLL, 0)
-		-- (The review that was being written is of the one that was open: its words are kept.)
+		-- (The review or the form of Work on that was being written is of the one that was open: its words
+		-- are kept.)
 		if review.is_open() then
 			review.close()
+		end
+		if work.is_open() then
+			work.close()
 		end
 	end
 	ask(P.open)
@@ -159,10 +164,32 @@ end
 function panel.close()
 	P.open = nil
 	P.want = nil
-	-- (The review that was being written is of what was open: its words are kept.)
+	-- (The review or the form that was being written is of what was open: its words are kept.)
 	if review.is_open() then
 		review.close()
 	end
+	if work.is_open() then
+		work.close()
+	end
+end
+act.panel_close = panel.close
+
+-- The reference (`acme/api#231`) of the pull request or the issue the keys are for: the one that is open,
+-- else the one under the cursor. nil where there is none.
+function panel.agent_ref()
+	local info = P.open
+	if info ~= nil and info.number ~= nil and (info.kind == "pull" or info.kind == "issue") then
+		return work.of(info)
+	end
+	if info ~= nil then
+		return nil
+	end
+	local item = list.current()
+	local row = item ~= nil and item.kind == "row" and item.row or nil
+	if row ~= nil and row.number ~= nil and (row.kind == "pr" or row.kind == "issue") then
+		return row.repo .. "#" .. tostring(row.number)
+	end
+	return nil
 end
 
 -- Asks again for what is open (the lists were asked for again).
@@ -389,8 +416,9 @@ local function buttons(info, detail)
 	if act.work_form ~= nil and info.kind ~= "note" and info.kind ~= "discussion" then
 		row:child(kit.button("panel-work", "Work on", {
 			primary = true,
+			disabled = detail == nil,
 			suffix = commands.label("work"),
-			tip = "Start an agent on it, in a pane beside this one",
+			tip = detail == nil and "Asking GitHub" or "Start an agent on it, in a pane beside this one",
 		}))
 	elseif info.kind == "pull" then
 		row:child(b.div():w(SIZE.work_slot):no_shrink())
@@ -410,6 +438,38 @@ local function buttons(info, detail)
 	}))
 	row:child(kit.button("panel-close", "Close", { suffix = "Esc" }))
 	return row
+end
+
+-- The agent at work on what is open, one line under what stands at its head: where it is, and the way to its
+-- pane. Where the pane is too narrow for the list, this is the only place it is seen.
+local function agent_line(info)
+	if info.number == nil or (info.kind ~= "pull" and info.kind ~= "issue") then
+		return nil
+	end
+	local ref = work.of(info)
+	local working = work.agent_of(ref)
+	if working == nil then
+		return nil
+	end
+	local line = b.div():row():items_center():gap(8):mt(10):no_shrink()
+	if working.idle then
+		line:child(
+			b.div():size(13, 13):items_center():justify_center():no_shrink():child(
+				b.div():size(7, 7):rounded(4):bg("warning")
+			)
+		)
+		line:child(b.text(working.agent .. " has stopped"):color("warning"):truncate():min_w(0))
+	else
+		line:child(kit.spinner(13, "accent"))
+		line:child(b.text(working.agent .. " is at work on it"):color("accent"):truncate():min_w(0))
+	end
+	line:child(b.spacer())
+	line:child(kit.button("panel-agent", "Go to " .. working.agent, {
+		small = true,
+		suffix = commands.label("go_to_agent"),
+		tip = "Take the keyboard to its pane",
+	}))
+	return line
 end
 
 local function top(info, entry, detail)
@@ -454,6 +514,10 @@ local function top(info, entry, detail)
 		-- (Why it is in the Inbox, as the list says it.)
 		box:child(b.text(info.reason or ""):color("dim"):mt(6))
 	end
+	local at_work = agent_line(info)
+	if at_work ~= nil then
+		box:child(at_work)
+	end
 	return box
 end
 
@@ -493,9 +557,12 @@ function panel.view(width)
 	local info = P.open
 	local entry = P.kept[info.id]
 	local detail = entry ~= nil and entry.detail or nil
-	-- The review of the pull request has the panel while its form is open.
+	-- The review of the pull request, or the form of Work on, has the panel while it is open.
 	if info.kind == "pull" and detail ~= nil and review.is_open() and review.id() == review.of(info) then
 		return b.div():row():w(width):no_shrink():min_h(0):child(review.view(info, detail))
+	end
+	if (info.kind == "pull" or info.kind == "issue") and detail ~= nil and work.is_open() and work.id() == work.of(info) then
+		return b.div():row():w(width):no_shrink():min_h(0):child(work.view(info, detail))
 	end
 	local content = b.div():col():grow(1):min_w(0):min_h(0)
 	content:child(top(info, entry, detail))
@@ -538,12 +605,17 @@ function panel.press(id)
 	elseif id == "panel-retry" then
 		panel.refresh()
 		return true
+	elseif id == "panel-agent" then
+		return P.open ~= nil and work.go_to(work.of(P.open)) or true
 	elseif id == "panel-work" and act.work_form ~= nil then
 		return act.work_form()
 	elseif id == "panel-review" and act.review_form ~= nil then
 		return act.review_form()
 	end
 	local sent = review.press(id, panel.detail())
+	if sent == nil then
+		sent = work.press(id, P.open, panel.detail())
+	end
 	if sent ~= nil then
 		return sent
 	end

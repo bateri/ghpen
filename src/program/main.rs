@@ -15,6 +15,7 @@
 //! says where the state is, and prints the text where there is no view.
 //!
 //!   api/      the calls and the topic of the page; the one place a message is made
+//!   cli/      `ghpen list` and `ghpen agent`: what the command line answers beyond the text
 //!   github/   what is asked of GitHub with `gh` and how the answers are read; knows nothing of the page
 //!   model/    the lists: grouped and filtered; knows nothing of the page
 //!   state/    the files kept between runs; knows nothing of the page
@@ -22,6 +23,7 @@
 //!   work/     panes of bateri and the agents they run; knows nothing of the page
 
 mod api;
+mod cli;
 mod command_line;
 mod github;
 mod icons;
@@ -158,6 +160,115 @@ fn print_summary(note: Option<&str>) -> u8 {
     }
 }
 
+/// The agents at work, by the reference of what they work on: found in the panes of bateri, where the pen
+/// is in one; none elsewhere.
+fn agents_at_work() -> std::collections::HashMap<String, session::Working> {
+    let setup = Setup::resolve(&lookup, std::env::current_dir().ok());
+    if setup.no_pane().is_some() {
+        return std::collections::HashMap::new();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64());
+    work::bateri::terminals(&System)
+        .map(|terminals| session::agents_at_work(&terminals, now))
+        .unwrap_or_default()
+}
+
+/// `ghpen list`: the list as text or JSON, each row with the agent at work on it.
+fn list(which: cli::list::Which, as_json: bool) -> Result<String, Failed> {
+    use cli::list::Which;
+    let client = Client::new(Arc::new(SystemGh));
+    let never = || false;
+    let login = client.viewer(&never).map_err(failed)?;
+    let working = agents_at_work();
+    let rows = match which {
+        Which::Mine => {
+            let today = model::time::day_of(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs()),
+            );
+            let since = model::time::days_before(&today, session::LATELY_DAYS);
+            let data = client
+                .graphql(
+                    "MyPulls",
+                    &queries::my_pulls(),
+                    &json!({
+                        "open": queries::search::mine_open(),
+                        "merged": queries::search::mine_merged(&since),
+                        "closed": queries::search::mine_closed(&since),
+                    }),
+                    &never,
+                )
+                .and_then(|data| read::mine(&data))
+                .map_err(failed)?;
+            let all: Vec<_> = data
+                .open
+                .iter()
+                .chain(&data.merged)
+                .chain(&data.closed)
+                .cloned()
+                .collect();
+            cli::list::pulls(&model::groups::mine(&all), &working)
+        }
+        Which::Reviews => {
+            let data = client
+                .graphql(
+                    "ReviewPulls",
+                    &queries::review_pulls(),
+                    &json!({
+                        "direct": queries::search::review_direct(),
+                        "teams": queries::search::review_teams(),
+                        "reviewed": queries::search::reviewed(),
+                    }),
+                    &never,
+                )
+                .and_then(|data| read::reviewing(&data))
+                .map_err(failed)?;
+            cli::list::pulls(
+                &model::groups::reviews(&data.direct, &data.teams, &data.reviewed),
+                &working,
+            )
+        }
+        Which::Issues => {
+            let data = client
+                .graphql(
+                    "MyIssues",
+                    queries::MY_ISSUES,
+                    &json!({ "query": queries::search::assigned_issues() }),
+                    &never,
+                )
+                .and_then(|data| read::issues(&data))
+                .map_err(failed)?;
+            cli::list::issues(&model::groups::issues(&data), &working)
+        }
+    };
+    Ok(if as_json {
+        cli::list::json(which, &login, &rows)
+    } else {
+        cli::list::text(which, &rows)
+    })
+}
+
+/// `ghpen agent`: the keyboard to the pane of the agent at work on `reference`.
+fn agent(reference: &str) -> u8 {
+    let working = agents_at_work();
+    match cli::pane_of(&working, reference) {
+        Ok(found) => match work::bateri::focus(&System, &found.pane) {
+            Ok(()) => 0,
+            Err(why) => {
+                eprintln!("ghpen: {why}");
+                1
+            }
+        },
+        Err(why) => {
+            eprintln!("ghpen: {why}");
+            1
+        }
+    }
+}
+
 /// What `serve` is given: the app, its name and icons, the calls and the topic of `api/`, and the
 /// text for a terminal that shows no views, whose status goes to `fallen_back`.
 fn options(session: &Arc<Session>, fallen_back: &Arc<Mutex<Option<u8>>>) -> Options {
@@ -197,6 +308,19 @@ fn main() -> ExitCode {
             print!("{words}");
             return ExitCode::SUCCESS;
         }
+        Asked::List { which, json } => {
+            return match list(which, json) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(failed) => {
+                    eprintln!("{}", failed.words);
+                    ExitCode::from(failed.status)
+                }
+            };
+        }
+        Asked::Agent(reference) => return ExitCode::from(agent(&reference)),
         Asked::Refuse(words) => {
             eprintln!("{words}");
             return ExitCode::from(2);

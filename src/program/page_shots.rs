@@ -208,6 +208,57 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.advance(0.5)?;
     save(&page, &fonts, Palette::Dark, "comment-field.png");
 
+    // Work on: the form, in a dark and a light terminal; its menu of tasks; the form of a pull request of
+    // another repository than the folder's; one written by someone outside the project; and the list with an
+    // agent at work on one of its lines.
+    for (name, palette) in [
+        ("work-form.png", Palette::Dark),
+        ("light-work-form.png", Palette::Light),
+    ] {
+        let mut page = lists(BIG, &fonts)?;
+        opened(&mut page, "Blocked: 1 check failing")?;
+        page.press("w")?;
+        page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
+        page.advance(0.5)?;
+        save(&page, &fonts, palette, name);
+    }
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.press("w")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
+    page.click("work-task")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("No conflicts"))?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "work-task.png");
+    let mut page = lists(BIG, &fonts)?;
+    page.press("j")?;
+    opened(&mut page, "Conflicts with main must be resolved")?;
+    page.press("w")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "work-other.png");
+    let mut page = lists(BIG, &fonts)?;
+    page.press("2")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Fix the wording of the 429 message")
+    })?;
+    page.press("j")?;
+    opened(&mut page, "Waiting: review required")?;
+    page.press("w")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "work-outside.png");
+    let gh = Canned::new(Mode::Fine);
+    let panes = Panes::new();
+    let session = session_over(&gh, true, &panes);
+    let mut page = open(&session, BIG, Some(&fonts), "Needs you")?;
+    panes.show(
+        r#"{"windows":null,"terminals":[{"id":"p41","state":"running","program":"claude","label":"acme/api#231"}]}"#,
+    );
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Go to Claude"))?;
+    page.advance(0.5)?;
+    save(&page, &fonts, Palette::Dark, "started.png");
+
     // The two Connect screens.
     let page = without(Mode::Missing, BIG, &fonts, "Install GitHub CLI")?;
     save(&page, &fonts, Palette::Dark, "no-gh.png");

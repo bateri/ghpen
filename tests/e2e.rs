@@ -487,3 +487,334 @@ fn a_terminal_without_pencere_is_given_the_text_and_the_words_that_say_why() {
         ran.stderr
     );
 }
+
+// --- Work on and the command line ----------------------------------------------------------------------
+
+/// What the page asks to start Claude on the pull request #231 with.
+fn start_231() -> Value {
+    json!({
+        "repo": "acme/api", "number": 231, "kind": "pull", "agent": "claude",
+        "folder": "worktree", "place": "tab", "task": "fix-checks",
+        "prompt": "push when the checks pass"
+    })
+}
+
+const IN_BATERI: (&str, &str) = ("BATERI_TAB_URL", "bateri://stand-in/1");
+
+#[test]
+fn work_start_hands_the_pull_request_to_bateri_with_a_private_file_and_nothing_of_githubs_in_the_argv()
+ {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .env(IN_BATERI.0, IN_BATERI.1)
+            .call("work_options", json!({}))
+            .call("work_start", start_231()),
+    );
+    let options = heard[0].result();
+    let agents: Vec<&str> = options["agents"]
+        .as_array()
+        .expect("agents")
+        .iter()
+        .filter_map(|agent| agent["id"].as_str())
+        .collect();
+    assert_eq!(agents, ["claude", "codex", "cursor"], "{options}");
+    assert!(options["unavailable"].is_null(), "{options}");
+    assert_eq!(options["folder"]["repo"], "acme/api", "{options}");
+    let started = heard[1].result();
+    assert_eq!(started["pane"], "p41", "{started}");
+    // One pane was asked of bateri, a tab, in the folder the pen is in, named for the pull request.
+    let calls = home.bateri_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let call = &calls[0];
+    assert_eq!(call[0], "tab");
+    assert_eq!(call[1], "--cwd");
+    assert!(call.contains(&"--label".to_owned()));
+    assert!(call.contains(&"acme/api#231".to_owned()), "{call:?}");
+    let at = call
+        .iter()
+        .position(|word| word == "--")
+        .expect("a program");
+    assert_eq!(call[at + 1], "claude");
+    let prompt = call.last().expect("a prompt");
+    assert!(prompt.contains("acme/api#231"), "{prompt}");
+    assert!(prompt.ends_with("push when the checks pass"), "{prompt}");
+    // Nothing of what others wrote on GitHub is in a command line but the title, as one word of Claude's
+    // session name: not the description, the comments, the lines of a log, the conversations.
+    let argv = call.join("\u{1}");
+    for text in [
+        "Small change",
+        "Does the window reset on deploy",
+        "left: Some(60)",
+        "--- FAIL",
+        "kofi-dev",
+    ] {
+        assert!(!argv.contains(text), "{text:?} is in the argv: {call:?}");
+    }
+    let named: Vec<&String> = call
+        .iter()
+        .filter(|word| word.starts_with("--name="))
+        .collect();
+    assert_eq!(named.len(), 1, "{call:?}");
+    assert!(named[0].contains("acme/api#231"), "{named:?}");
+    // No flag lets the agent past its questions.
+    for word in call {
+        let word = word.to_lowercase();
+        assert!(
+            !word.contains("dangerously")
+                && !word.contains("yolo")
+                && !word.contains("bypass")
+                && word != "--full-auto",
+            "{word}"
+        );
+    }
+    // The file: framed as others' words, with the lines of the failed check, the conversations that are
+    // not resolved and the files; private to the person.
+    let file = std::path::PathBuf::from(started["context"].as_str().expect("a path"));
+    let text = std::fs::read_to_string(&file).expect("the file");
+    for part in [
+        "written by other people",
+        "## Checks that failed",
+        "left: Some(60)",
+        "## Conversations that are not resolved",
+        "src/api/limits.rs:42",
+        "Does the window reset on deploy",
+        "## Files",
+        "## Conversation",
+    ] {
+        assert!(text.contains(part), "{part:?}: {text}");
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &std::path::Path| {
+        std::fs::metadata(path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode(&file), 0o600, "the file is the person's alone");
+    assert_eq!(mode(file.parent().expect("a folder")), 0o700);
+    // GitHub was only read: the pull request, its conversations and the log; no mutation, no method.
+    let operations: Vec<String> = home.calls().iter().map(common::Call::operation).collect();
+    for name in ["PullDetail", "PullThreads"] {
+        assert!(operations.iter().any(|each| each == name), "{operations:?}");
+    }
+    for call in home.calls() {
+        let words = call.argv.join(" ");
+        assert!(!call.stdin.contains("mutation"), "{}", call.stdin);
+        assert!(
+            !words.contains("--method") && !words.contains("-X"),
+            "{words}"
+        );
+    }
+}
+
+#[test]
+fn work_start_is_refused_outside_bateri_and_for_what_is_not_a_start_and_nothing_is_run() {
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .call("work_options", json!({}))
+            .call("work_start", start_231())
+            .env(IN_BATERI.0, "")
+            .call("work_start", json!({ "repo": "acme/api; ls", "number": 231, "kind": "pull", "agent": "claude", "folder": "here", "place": "tab" }))
+            .call("work_start", json!({ "repo": "acme/api", "number": 231, "kind": "pull", "agent": "gemini", "folder": "here", "place": "tab" }))
+            .call("work_start", json!({ "repo": "acme/api", "number": 231, "kind": "pull", "agent": "claude", "folder": "elsewhere", "place": "tab" }))
+            .call("work_start", json!({ "repo": "acme/api", "number": 231, "kind": "pull", "agent": "claude", "folder": "here", "place": "tab", "task": "rm" }))
+            .call("work_start", json!({ "repo": "acme/api", "number": 231, "kind": "pull", "agent": "claude", "folder": "here", "place": "tab", "prompt": "\u{1b}[31m" }))
+            .call("work_start", json!({ "repo": "acme/api", "number": 231, "kind": "pull", "agent": "claude", "folder": "here", "place": "tab", "extra": 1 })),
+    );
+    assert!(
+        heard[0].result()["unavailable"].is_string(),
+        "{:?}",
+        heard[0]
+    );
+    assert!(heard[1].failed("unavailable"), "{:?}", heard[1]);
+    for each in &heard[2..] {
+        assert!(each.failed("bad-params"), "{each:?}");
+    }
+    assert!(home.bateri_calls().is_empty(), "{:?}", home.bateri_calls());
+}
+
+#[test]
+fn go_to_agent_takes_the_keyboard_to_the_pane_of_the_agent_that_was_started_and_says_where_none_is()
+{
+    let home = Home::new();
+    let heard = home.ask(
+        &Script::new()
+            .env(IN_BATERI.0, IN_BATERI.1)
+            .call("go_to_agent", json!({ "id": "acme/api#231" }))
+            .call("work_start", start_231())
+            .call("go_to_agent", json!({ "id": "acme/api#231" }))
+            .call("go_to_agent", json!({ "id": "acme/web#96" }))
+            .call("go_to_agent", json!({ "id": "acme/api#231; ls" })),
+    );
+    // No agent before one was started, and none for another pull request.
+    assert!(heard[0].failed("unavailable"), "{:?}", heard[0]);
+    assert_eq!(heard[2].result().as_object().map(|map| map.len()), Some(0));
+    assert!(heard[3].failed("unavailable"), "{:?}", heard[3]);
+    assert!(heard[4].failed("unavailable"), "{:?}", heard[4]);
+    let focused: Vec<Vec<String>> = home
+        .bateri_calls()
+        .into_iter()
+        .filter(|call| call[0] == "focus")
+        .collect();
+    assert_eq!(focused, [["focus", "pane", "p41"]], "{focused:?}");
+}
+
+/// The stand-in `bateri` has made the pane `p41`, as a tab named for the pull request: an agent at work
+/// that is not the pen's own.
+fn an_agent_is_at_work(home: &Home) {
+    let mut command = home.command("bateri");
+    command.args(["tab", "--label", "acme/api#231"]);
+    let ran = home.run(command);
+    assert_eq!(ran.stdout.trim(), "p41");
+}
+
+#[test]
+fn ghpen_list_prints_the_lists_with_the_agent_on_its_line_as_text_and_as_json() {
+    let home = Home::new();
+    an_agent_is_at_work(&home);
+    let mut command = home.ghpen();
+    command.args(["list"]).env(IN_BATERI.0, IN_BATERI.1);
+    let ran = home.run(command);
+    assert_eq!(ran.status, Some(0), "{}", ran.stderr);
+    assert!(
+        ran.stdout.starts_with("My pull requests\n  Needs you"),
+        "{}",
+        ran.stdout
+    );
+    let line = ran
+        .stdout
+        .lines()
+        .find(|line| line.contains("acme/api#231"))
+        .expect("the line");
+    assert!(line.ends_with("[Claude, at work]"), "{line}");
+    assert_eq!(ran.stdout.matches("[Claude").count(), 1, "{}", ran.stdout);
+    let mut command = home.ghpen();
+    command
+        .args(["list", "--json"])
+        .env(IN_BATERI.0, IN_BATERI.1);
+    let ran = home.run(command);
+    let value: Value =
+        serde_json::from_str(&ran.stdout).unwrap_or_else(|why| panic!("{why}: {}", ran.stdout));
+    assert_eq!(value["list"], "mine");
+    assert_eq!(value["login"], "ada");
+    let rows = value["rows"].as_array().expect("rows");
+    let row = rows.iter().find(|row| row["number"] == 231).expect("#231");
+    assert_eq!(row["agent"]["name"], "Claude");
+    assert_eq!(row["checks"], "fail");
+    assert_eq!(row["group"], "Needs you");
+    assert!(rows.iter().any(|row| row["agent"].is_null()));
+    // Outside a pane of bateri no agent is looked for and none is told.
+    let ran = home.run({
+        let mut command = home.ghpen();
+        command.args(["list", "--json"]);
+        command
+    });
+    let value: Value = serde_json::from_str(&ran.stdout).expect("JSON");
+    assert!(
+        value["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .all(|row| row["agent"].is_null())
+    );
+    // The other lists.
+    for (flag, key, word) in [
+        ("--reviews", "reviews", "Waiting for you"),
+        ("--issues", "issues", "#224"),
+    ] {
+        let mut command = home.ghpen();
+        command.args(["list", flag, "--json"]);
+        let ran = home.run(command);
+        let value: Value = serde_json::from_str(&ran.stdout)
+            .unwrap_or_else(|why| panic!("{flag}: {why}: {}", ran.stdout));
+        assert_eq!(value["list"], key);
+        assert!(
+            !value["rows"].as_array().expect("rows").is_empty(),
+            "{flag}"
+        );
+        let _ = word;
+    }
+    // Every call of GitHub's was a read.
+    for call in home.calls() {
+        let words = call.argv.join(" ");
+        assert!(!call.stdin.contains("mutation"), "{}", call.stdin);
+        assert!(
+            !words.contains("--method") && !words.contains("-X"),
+            "{words}"
+        );
+    }
+}
+
+#[test]
+fn ghpen_agent_goes_to_the_pane_of_the_agent_and_says_where_there_is_none() {
+    let home = Home::new();
+    an_agent_is_at_work(&home);
+    let mut command = home.ghpen();
+    command
+        .args(["agent", "acme/api#231"])
+        .env(IN_BATERI.0, IN_BATERI.1);
+    let ran = home.run(command);
+    assert_eq!(ran.status, Some(0), "{}", ran.stderr);
+    assert!(
+        home.bateri_calls()
+            .iter()
+            .any(|call| call == &["focus", "pane", "p41"]),
+        "{:?}",
+        home.bateri_calls()
+    );
+    let mut command = home.ghpen();
+    command
+        .args(["agent", "acme/api#999"])
+        .env(IN_BATERI.0, IN_BATERI.1);
+    let ran = home.run(command);
+    assert_eq!(ran.status, Some(1));
+    assert!(
+        ran.stderr.contains("no agent is at work on acme/api#999"),
+        "{}",
+        ran.stderr
+    );
+    // What is not a reference is a mistake of the command, before anything is looked at.
+    let mut command = home.ghpen();
+    command.args(["agent", "acme/api"]);
+    let ran = home.run(command);
+    assert_eq!(ran.status, Some(2));
+    // No write command: `ghpen comment` and the like are not commands.
+    for words in [
+        ["comment", "acme/api#1"],
+        ["review", "acme/api#1"],
+        ["start", "acme/api#1"],
+    ] {
+        let mut command = home.ghpen();
+        command.args(words);
+        let ran = home.run(command);
+        assert_eq!(ran.status, Some(2), "{words:?}");
+    }
+}
+
+#[test]
+fn the_agents_at_work_are_in_the_topic_whoever_started_them() {
+    let home = Home::new();
+    an_agent_is_at_work(&home);
+    let log = home.record(&listening().env(IN_BATERI.0, IN_BATERI.1));
+    let told = pushes(&log);
+    let working = told
+        .iter()
+        .find(|topic| topic["working"]["acme/api#231"].is_object())
+        .unwrap_or_else(|| panic!("a topic with the agent: {told:?}\n{log}"));
+    assert_eq!(working["working"]["acme/api#231"]["agent"], "Claude");
+    assert_eq!(working["working"]["acme/api#231"]["idle"], false);
+    // Outside a pane of bateri the panes are not looked at.
+    let home = Home::new();
+    an_agent_is_at_work(&home);
+    let log = home.record(&listening());
+    assert!(
+        pushes(&log).iter().all(|topic| topic["working"]
+            .as_object()
+            .is_some_and(|map| map.is_empty())),
+        "{log}"
+    );
+    assert!(home.bateri_looks().is_empty(), "{:?}", home.bateri_looks());
+}

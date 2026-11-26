@@ -15,6 +15,11 @@ pub struct Prefs {
     pub panel: Option<u32>,
     /// The list the person last looked at (`mine`, `reviews`, `inbox`, `issues`).
     pub list: Option<String>,
+    /// What the last agent was started with: which (`claude`), where it works (`here`, `worktree`) and
+    /// where its pane went (`split`, `tab`).
+    pub agent: Option<String>,
+    pub folder: Option<String>,
+    pub place: Option<String>,
 }
 
 /// The preferences kept in `dir`, or none.
@@ -28,6 +33,15 @@ pub fn load(dir: &Path) -> Prefs {
     prefs.list = prefs
         .list
         .filter(|list| matches!(list.as_str(), "mine" | "reviews" | "inbox" | "issues"));
+    prefs.agent = prefs
+        .agent
+        .filter(|agent| crate::work::agents::Agent::parse(agent).is_some());
+    prefs.folder = prefs
+        .folder
+        .filter(|folder| crate::work::Folder::parse(folder).is_some());
+    prefs.place = prefs
+        .place
+        .filter(|place| crate::work::bateri::Place::parse(place).is_some());
     prefs
 }
 
@@ -60,12 +74,15 @@ mod tests {
         let prefs = Prefs {
             panel: Some(520),
             list: Some("reviews".to_owned()),
+            agent: Some("codex".to_owned()),
+            folder: Some("worktree".to_owned()),
+            place: Some("tab".to_owned()),
         };
         save(&dir.path().join("state"), &prefs).unwrap();
         assert_eq!(load(&dir.path().join("state")), prefs);
         std::fs::write(
             dir.path().join("prefs.json"),
-            r#"{"panel":999999,"list":"elsewhere"}"#,
+            r#"{"panel":999999,"list":"elsewhere","agent":"gemini","folder":"there","place":"floor"}"#,
         )
         .unwrap();
         assert_eq!(load(dir.path()), Prefs::default());

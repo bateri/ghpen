@@ -10,11 +10,12 @@ use crate::model::detail::{
     Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related,
     ReviewDetail, cut, merge_line,
 };
+use crate::work::handoff::Thread;
 
 const PULL: &str = "query PullDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { pullRequest(number: $number) { id number title url body isDraft state \
 mergeable mergeStateStatus reviewDecision headRefName baseRefName additions deletions viewerDidAuthor \
-author { login } \
+authorAssociation author { login } \
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } } \
 latestReviews(first: 20) { nodes { state author { login } } } \
 reviewThreads(first: 100) { nodes { isResolved } } \
@@ -27,9 +28,16 @@ reviews(first: 30) { nodes { author { login } createdAt state body } } } } }";
 
 const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
-author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
+authorAssociation author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
 milestone { title } status { name } \
 comments(first: 30) { nodes { author { login } createdAt body } } } } }";
+
+/// What an agent is handed of a pull request that the panel does not show: the conversations on the code
+/// that are not resolved, each with its first comments.
+const THREADS: &str = "query PullThreads($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+reviewThreads(first: 50) { nodes { isResolved isOutdated path line \
+comments(first: 6) { nodes { author { login } body } } } } } } }";
 
 const DISCUSSION: &str = "query DiscussionDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { discussion(number: $number) { id number title url body createdAt \
@@ -63,6 +71,38 @@ fn login(value: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("ghost")
         .to_owned()
+}
+
+/// Whether the person who wrote it has not written to the project before: GitHub says so of a first-time
+/// contributor, and of one with no tie to it.
+fn outside(item: &Value) -> bool {
+    matches!(
+        text(item, "authorAssociation"),
+        "FIRST_TIME_CONTRIBUTOR" | "FIRST_TIMER" | "NONE"
+    )
+}
+
+/// The conversations on the code that are not resolved, from the `data` of `PullThreads`: where each is
+/// and what was said, with a body cut to what the panel's comments are.
+#[must_use]
+pub fn read_threads(data: &Value) -> Vec<Thread> {
+    let Some(pull) = data
+        .get("repository")
+        .and_then(|repository| repository.get("pullRequest"))
+    else {
+        return Vec::new();
+    };
+    nodes(pull, "reviewThreads")
+        .filter(|thread| thread.get("isResolved").and_then(Value::as_bool) == Some(false))
+        .map(|thread| Thread {
+            path: text(thread, "path").to_owned(),
+            line: thread.get("line").and_then(Value::as_u64),
+            outdated: thread.get("isOutdated").and_then(Value::as_bool) == Some(true),
+            comments: nodes(thread, "comments")
+                .map(|comment| (login(comment), cut(text(comment, "body"), COMMENT_MOST).0))
+                .collect(),
+        })
+        .collect()
 }
 
 fn verdict(state: &str) -> Option<&'static str> {
@@ -296,6 +336,8 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
             .get("viewerDidAuthor")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        outside: outside(pull),
+        conflicting: text(pull, "mergeable") == "CONFLICTING",
         merge,
         tone,
         checks,
@@ -341,6 +383,7 @@ pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
             "open"
         },
         author: login(issue),
+        outside: outside(issue),
         created: text(issue, "createdAt").to_owned(),
         labels: nodes(issue, "labels")
             .map(|label| LabelRow {
@@ -479,6 +522,30 @@ impl Client {
             stopped,
         )?;
         read_pull(&data, repo)
+    }
+
+    /// The conversations of the pull request `number` of `repo` that are not resolved, for the file an
+    /// agent is handed.
+    ///
+    /// # Errors
+    ///
+    /// The arguments are not what GitHub's names are, or why GitHub did not say.
+    pub fn threads(
+        &self,
+        repo: &str,
+        number: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Vec<Thread>, Problem> {
+        let Some((owner, name)) = validate::repo(repo) else {
+            return Err(Problem::Failed("that is not a repository".to_owned()));
+        };
+        let data = self.graphql(
+            "PullThreads",
+            THREADS,
+            &json!({ "owner": owner, "name": name, "number": number }),
+            stopped,
+        )?;
+        Ok(read_threads(&data))
     }
 
     /// The discussion `number` of `repo` in full.
@@ -660,5 +727,49 @@ mod tests {
             assert!(text.starts_with(&format!("query {name}")));
             assert!(!text.contains('\n'));
         }
+    }
+
+    #[test]
+    fn the_conversations_that_are_not_resolved_are_read_with_where_they_are_and_who_said_what() {
+        let data = json!({ "repository": { "pullRequest": { "reviewThreads": { "nodes": [
+            { "isResolved": false, "isOutdated": false, "path": "src/a.rs", "line": 42,
+              "comments": { "nodes": [
+                { "author": { "login": "deniz" }, "body": "Does it reset?" },
+                { "author": null, "body": "No." } ] } },
+            { "isResolved": true, "path": "src/b.rs", "line": 1, "comments": { "nodes": [] } },
+            { "isResolved": false, "isOutdated": true, "path": "src/c.rs", "line": null,
+              "comments": { "nodes": [] } } ] } } } });
+        let threads = read_threads(&data);
+        assert_eq!(threads.len(), 2, "{threads:?}");
+        assert_eq!(threads[0].path, "src/a.rs");
+        assert_eq!(threads[0].line, Some(42));
+        assert!(!threads[0].outdated);
+        assert_eq!(
+            threads[0].comments,
+            [
+                ("deniz".to_owned(), "Does it reset?".to_owned()),
+                ("ghost".to_owned(), "No.".to_owned())
+            ]
+        );
+        assert!(threads[1].outdated);
+        assert_eq!(threads[1].line, None);
+        assert!(read_threads(&json!({ "repository": null })).is_empty());
+    }
+
+    #[test]
+    fn a_first_timer_and_one_with_no_tie_are_outside_and_the_rest_are_not() {
+        for each in ["FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE"] {
+            assert!(outside(&json!({ "authorAssociation": each })), "{each}");
+        }
+        for each in [
+            "MEMBER",
+            "OWNER",
+            "CONTRIBUTOR",
+            "COLLABORATOR",
+            "MANNEQUIN",
+        ] {
+            assert!(!outside(&json!({ "authorAssociation": each })), "{each}");
+        }
+        assert!(!outside(&json!({})));
     }
 }

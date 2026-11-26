@@ -348,6 +348,8 @@ function list.view(room)
 		list = S.list,
 		dated = room >= SIZE.dated,
 		labelled = room >= SIZE.labelled,
+		-- The agents at work, by the reference of what they work on.
+		working = S.topic ~= nil and S.topic.working or nil,
 	}
 	return virtual.virtual(ID, #L.items, SIZE.row, function(index)
 		local item = L.items[index]

@@ -439,6 +439,16 @@ struct Topic {
     /// Where GitHub asked to wait (the lists are not asked until then): `until`, where it said when.
     paused: Option<PausedMessage>,
     dots: Dots,
+    /// The agents at work, by the reference of what they work on (`acme/api#231`).
+    working: std::collections::BTreeMap<String, WorkingMessage>,
+}
+
+#[derive(Serialize)]
+struct WorkingMessage {
+    /// Its name (`Claude`).
+    agent: &'static str,
+    /// It has stopped writing: it is done, or it waits for the person.
+    idle: bool,
 }
 
 #[derive(Serialize)]
@@ -460,6 +470,19 @@ fn topic_message(state: &State) -> Topic {
         login: state.login.clone(),
         signing_in: state.signing_in,
         paused: state.paused.map(|until| PausedMessage { until }),
+        working: state
+            .working
+            .iter()
+            .map(|(reference, working)| {
+                (
+                    reference.clone(),
+                    WorkingMessage {
+                        agent: working.agent,
+                        idle: working.idle,
+                    },
+                )
+            })
+            .collect(),
         dots: Dots {
             reviews: state
                 .reviews

@@ -100,7 +100,7 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 		;;
 	SearchPulls) cat "$here/search-pulls.json" ;;
 	SearchIssues) cat "$here/search-issues.json" ;;
-	PullDetail | IssueDetail | IssueLinks | DiscussionDetail)
+	PullDetail | IssueDetail | IssueLinks | DiscussionDetail | PullThreads)
 		# One pull request, issue or discussion, by the owner, name and number the query was given:
 		# pulls/acme-api-231.json (an issue's links: issues/acme-api-224.links.json).
 		owner=$(printf '%s' "$body" | sed -n 's/.*"owner":"\([^"]*\)".*/\1/p')
@@ -111,9 +111,12 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 		IssueDetail) file="$here/issues/$owner-$name-$number.json" ;;
 		IssueLinks) file="$here/issues/$owner-$name-$number.links.json" ;;
 		DiscussionDetail) file="$here/discussions/$owner-$name-$number.json" ;;
+		PullThreads) file="$here/threads/$owner-$name-$number.json" ;;
 		esac
 		if [ -f "$file" ]; then
 			cat "$file"
+		elif [ "$op" = PullThreads ]; then
+			echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}'
 		else
 			echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}'
 		fi

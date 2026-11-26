@@ -36,6 +36,15 @@ struct Boot {
     panel: Option<u32>,
     /// The list the person last looked at.
     list: Option<String>,
+    /// What the last agent was started with, for the form of Work on.
+    work: WorkPrefs,
+}
+
+#[derive(Serialize)]
+struct WorkPrefs {
+    agent: Option<String>,
+    folder: Option<String>,
+    place: Option<String>,
 }
 
 fn boot(session: &Session, _: Nothing) -> Result<Boot, Failure> {
@@ -55,6 +64,11 @@ fn boot(session: &Session, _: Nothing) -> Result<Boot, Failure> {
         no_pane: session.setup().no_pane(),
         panel: kept.panel,
         list: kept.list,
+        work: WorkPrefs {
+            agent: kept.agent,
+            folder: kept.folder,
+            place: kept.place,
+        },
     })
 }
 

@@ -9,6 +9,7 @@
     "body": "A 304 from the API has no rate limit headers. Clients that cache see no limit and keep going until a 429.\n\n- `X-RateLimit-Remaining` on every answer, 304 too",
     "closed": false,
     "createdAt": "2026-11-06T09:00:00Z",
+    "authorAssociation": "MEMBER",
     "author": {
      "login": "mert"
     },

@@ -15,6 +15,7 @@ local lists = require("./parts/lists")
 local palette = require("./parts/palette")
 local panel = require("./parts/panel")
 local review = require("./parts/review")
+local work = require("./parts/work")
 local screens = require("./parts/screens")
 local status = require("./parts/status")
 local words = require("./parts/words")
@@ -26,7 +27,7 @@ local b, u, S, SIZE, act, lib = kit.b, kit.u, kit.S, kit.SIZE, kit.act, kit.lib
 -- What a command can be done under: what the page shows, never where the keyboard is, but for the one
 -- whose key a field would take (`idle`).
 local function modal()
-	return palette.is_open() or help.is_open() or lists.is_open()
+	return palette.is_open() or help.is_open() or lists.is_open() or work.menu_open()
 end
 
 -- (Where the words of a comment or a review are being written, no key of the list is the list's.)
@@ -59,7 +60,7 @@ commands.when.headed = function()
 end
 commands.when.shown = function()
 	-- (The arrows of the review form choose what it says.)
-	return listed() and not review.is_open()
+	return listed() and not review.is_open() and not work.is_open()
 end
 -- What GitHub told of the pull request or the issue open, and the person is not writing.
 commands.when.detailed = function()
@@ -68,7 +69,32 @@ end
 -- A pull request that was not opened by the person, whose review is not being written.
 commands.when.reviewable = function()
 	local info, detail = panel.info(), panel.detail()
-	return commands.when.detailed() and info.kind == "pull" and detail ~= nil and not detail.mine and not review.is_open()
+	return commands.when.detailed()
+		and info.kind == "pull"
+		and detail ~= nil
+		and not detail.mine
+		and not review.is_open()
+		and not work.is_open()
+end
+-- A pull request or an issue that GitHub has told of, with no form open: Work on is its.
+commands.when.workable = function()
+	local info, detail = panel.info(), panel.detail()
+	return commands.when.detailed()
+		and (info.kind == "pull" or info.kind == "issue")
+		and detail ~= nil
+		and not review.is_open()
+		and not work.is_open()
+end
+commands.when.working = function()
+	return S.screen == "list" and not modal() and work.is_open() and work.startable()
+end
+-- An agent is at work on the pull request or the issue the keys are for.
+commands.when.agent_at_work = function()
+	return commands.when.list()
+		and not head.typing()
+		and not review.is_open()
+		and not work.is_open()
+		and work.agent_of(panel.agent_ref()) ~= nil
 end
 commands.when.reviewing = function()
 	return S.screen == "list" and not modal() and review.is_open() and review.sendable()
@@ -79,6 +105,7 @@ commands.when.commentable = function()
 		and (info.kind == "pull" or info.kind == "issue")
 		and detail ~= nil
 		and not review.is_open()
+		and not work.is_open()
 end
 commands.when.postable = function()
 	local info = panel.info()
@@ -122,6 +149,10 @@ end
 -- The review form of the pull request the panel has open (the panel's Review).
 act.review_form = function()
 	return review.open(panel.info(), panel.detail())
+end
+-- The form of Work on for what the panel has open (the panel's Work on).
+act.work_form = function()
+	return work.open(panel.info(), panel.detail())
 end
 
 local cmds = lib.commands(commands.for_library())
@@ -179,6 +210,12 @@ local function command(id)
 		return act.review_form()
 	elseif id == "review_send" then
 		return review.send(panel.detail())
+	elseif id == "work" then
+		return act.work_form()
+	elseif id == "work_start" then
+		return work.start(panel.info(), panel.detail())
+	elseif id == "go_to_agent" then
+		return work.go_to(panel.agent_ref())
 	elseif id == "comment" then
 		local info = panel.info()
 		if info ~= nil then
@@ -382,6 +419,7 @@ local function render(size, now, reduce_motion)
 		root:child(status.view():no_shrink())
 		palette.view(root)
 		lists.view(root)
+		work.overlay(root, panel.info(), panel.detail())
 		help.view(root)
 	end
 	kit.start_toasts(u.now)
@@ -403,6 +441,10 @@ local function press(id)
 	end
 	if taken ~= nil then
 		return taken
+	end
+	local agent = string.match(id, "^agent:(.+)$")
+	if agent ~= nil then
+		return work.go_to(agent)
 	end
 	if id == "refresh" or id == "retry" or id == "again" then
 		act.refresh()
@@ -431,6 +473,9 @@ local function on_action(action)
 	end
 	if reply == nil then
 		reply = lists.action(action)
+	end
+	if reply == nil then
+		reply = work.action(action)
 	end
 	if reply == nil then
 		reply = help.action(action)
@@ -515,6 +560,9 @@ local function key(event)
 	if review.is_open() then
 		return review.key(event)
 	end
+	if work.is_open() then
+		return work.key(event, panel.info())
+	end
 	-- Where the words of a comment are being written, the editor's keys are its own: Esc gives the keyboard
 	-- back, Tab goes on to Comment, and none is the list's.
 	local info = panel.info()
@@ -593,6 +641,12 @@ local function handle(event)
 	-- The review form takes Tab before the library takes it to any control of the page.
 	if kind == "key" and S.screen == "list" and review.is_open() and not modal() then
 		local stepped = review.tab(event)
+		if stepped ~= nil then
+			return kit.take(stepped)
+		end
+	end
+	if kind == "key" and S.screen == "list" and work.is_open() and not modal() then
+		local stepped = work.tab(event, panel.info())
 		if stepped ~= nil then
 			return kit.take(stepped)
 		end

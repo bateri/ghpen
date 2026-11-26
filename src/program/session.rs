@@ -22,15 +22,16 @@ use crate::model::note::Note;
 use crate::model::pull::Pull;
 use crate::model::time;
 use crate::state::Paths;
-use crate::work::Setup;
 use crate::work::bateri::{self, Place};
+use crate::work::handoff::Thread;
 use crate::work::runner::Runner;
+use crate::work::{self, Setup};
 
 /// How often the lists the person looks at are asked again, and what `⌘R` does at once.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(300);
 
 /// The days a merged or closed pull request stays in My pull requests.
-const LATELY_DAYS: i64 = 14;
+pub const LATELY_DAYS: i64 = 14;
 
 /// The four lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,6 +112,18 @@ pub enum WriteError {
     Lost(String),
 }
 
+/// An agent at work on a pull request or an issue: which, in which pane, and whether it has stopped
+/// writing (it is done, or it waits for the person: which cannot be told).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Working {
+    pub agent: &'static str,
+    pub pane: String,
+    pub idle: bool,
+}
+
+/// How often the panes of bateri are looked at for agents.
+pub const AGENTS_EVERY: Duration = Duration::from_secs(3);
+
 /// Whether `gh` is there and signed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
@@ -164,6 +177,8 @@ pub struct State {
     pub shown: Option<List>,
     /// A pane for `gh auth login` is open and waited for.
     pub signing_in: bool,
+    /// The agents at work, by the reference of what they work on (`acme/api#231`).
+    pub working: std::collections::HashMap<String, Working>,
 }
 
 impl std::fmt::Debug for Mine {
@@ -188,6 +203,7 @@ struct Shared {
     runner: Arc<dyn Runner>,
     clock: Clock,
     refresh_every: Duration,
+    agents_every: Duration,
     started: std::sync::atomic::AtomicBool,
 }
 
@@ -232,10 +248,76 @@ impl Session {
                 runner,
                 clock: Box::new(now_seconds),
                 refresh_every,
+                agents_every: AGENTS_EVERY,
                 started: std::sync::atomic::AtomicBool::new(false),
             }),
             paths,
         }
+    }
+
+    /// The same, looking at the panes for agents every `every`: a test's.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_agent_poll(mut self, every: Duration) -> Self {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.agents_every = every;
+        }
+        self
+    }
+
+    /// The way programs are run (`bateri` and the agents).
+    #[must_use]
+    pub fn runner(&self) -> &dyn Runner {
+        &*self.shared.runner
+    }
+
+    /// Now, seconds since the epoch, as the session counts it.
+    #[must_use]
+    pub fn now(&self) -> u64 {
+        (self.shared.clock)()
+    }
+
+    /// An agent was started in `pane` on `reference`: it has its mark at once, before the next look at
+    /// the panes finds it.
+    pub fn started(&self, reference: &str, agent: &'static str, pane: &str) {
+        {
+            let mut state = self.state();
+            state.working.insert(
+                reference.to_owned(),
+                Working {
+                    agent,
+                    pane: pane.to_owned(),
+                    idle: false,
+                },
+            );
+            state.generation += 1;
+        }
+        self.shared.changed.notify_all();
+    }
+
+    /// Takes the keyboard to the pane of the agent at work on `reference`.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn go_to_agent(&self, reference: &str) -> Result<(), String> {
+        let pane = self
+            .state()
+            .working
+            .get(reference)
+            .map(|working| working.pane.clone())
+            .ok_or_else(|| "No agent is at work on it".to_owned())?;
+        bateri::focus(&*self.shared.runner, &pane)
+    }
+
+    /// The conversations of the pull request that are not resolved.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn threads(&self, repo: &str, number: u64) -> Result<Vec<Thread>, String> {
+        let answer = self.shared.client.threads(repo, number, &|| false);
+        self.noted(answer)
     }
 
     /// The same, with the clock at `clock` (seconds since the epoch): a test's.
@@ -296,6 +378,15 @@ impl Session {
             .spawn(move || tick(&weak))
             .map(drop)
             .unwrap_or(());
+        // (Agents are looked for only where a pane can be made: that is where they were started.)
+        if self.shared.setup.no_pane().is_none() {
+            let weak = Arc::downgrade(&self.shared);
+            std::thread::Builder::new()
+                .name("ghpen-agents".to_owned())
+                .spawn(move || watch_agents(&weak))
+                .map(drop)
+                .unwrap_or(());
+        }
     }
 
     /// The page looks at `list`: it is asked for where nothing of it is held.
@@ -758,6 +849,82 @@ fn tick(shared: &Weak<Shared>) {
     }
 }
 
+/// `owner/name#number` as a name of a pane, or nothing where it is not one.
+fn reference_of(label: &str) -> Option<String> {
+    let (repo, number) = label.rsplit_once('#')?;
+    (crate::github::validate::repo(repo).is_some()
+        && crate::github::validate::number(number).is_some())
+    .then(|| label.to_owned())
+}
+
+/// The agents at work by what the panes of bateri say: the ones a pane named for a pull request or an
+/// issue is running, the last one started of each, and whether each has stopped writing.
+pub fn agents_at_work(
+    terminals: &[bateri::Terminal],
+    now: f64,
+) -> std::collections::HashMap<String, Working> {
+    let mut found = std::collections::HashMap::new();
+    for one in work::at_work(terminals) {
+        let Some(reference) = reference_of(one.label) else {
+            continue;
+        };
+        // (A pane that says nothing of when it wrote is taken to be at work.)
+        let idle = one
+            .terminal
+            .output_at
+            .is_some_and(|at| bateri::idle(at, now));
+        found.insert(
+            reference,
+            Working {
+                agent: one.agent.name(),
+                pane: one.terminal.id.clone(),
+                idle,
+            },
+        );
+    }
+    found
+}
+
+/// Looks at the panes of bateri every `agents_every` for the agents that work on a pull request or an
+/// issue, whoever started them, and tells the page what changed.
+fn watch_agents(shared: &Weak<Shared>) {
+    let step = Duration::from_millis(100);
+    loop {
+        let every = {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            if let Some(terminals) = bateri::terminals(&*shared.runner) {
+                #[allow(clippy::cast_precision_loss)]
+                let now = (shared.clock)() as f64;
+                let found = agents_at_work(&terminals, now);
+                let changed = {
+                    let mut state = lock(&shared.state);
+                    if state.working == found {
+                        false
+                    } else {
+                        state.working = found;
+                        state.generation += 1;
+                        true
+                    }
+                };
+                if changed {
+                    shared.changed.notify_all();
+                }
+            }
+            shared.agents_every
+        };
+        let mut waited = Duration::ZERO;
+        while waited < every {
+            std::thread::sleep(step);
+            waited += step;
+            if shared.strong_count() == 0 {
+                return;
+            }
+        }
+    }
+}
+
 /// Asks for `list` in a thread of its own, unless it is being asked for.
 fn fetch(shared: &Arc<Shared>, list: List) {
     {
@@ -883,4 +1050,64 @@ fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
         state.generation += 1;
     }
     shared.changed.notify_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pane(id: &str, program: &str, label: &str, output_at: Option<f64>) -> bateri::Terminal {
+        bateri::Terminal {
+            id: id.to_owned(),
+            running: true,
+            program: Some(program.to_owned()),
+            label: Some(label.to_owned()),
+            output_at,
+            started: None,
+        }
+    }
+
+    #[test]
+    fn a_name_of_a_pane_is_a_reference_only_where_it_is_owner_name_and_number() {
+        assert_eq!(
+            reference_of("acme/api#231").as_deref(),
+            Some("acme/api#231")
+        );
+        for each in [
+            "api#231",
+            "acme/api",
+            "acme/api#0",
+            "acme/api#x",
+            "-a/b#1",
+            "",
+        ] {
+            assert_eq!(reference_of(each), None, "{each}");
+        }
+    }
+
+    #[test]
+    fn the_agents_at_work_are_the_panes_named_for_an_item_that_run_an_agent_and_say_if_they_stopped()
+     {
+        let panes = [
+            pane("p1", "zsh", "acme/api#231", Some(100.0)),
+            pane("p2", "claude", "scratch", Some(100.0)),
+            pane("p3", "claude", "acme/api#231", Some(100.0)),
+            pane("p4", "codex", "acme/web#96", Some(95.0)),
+            pane("p5", "cursor-agent", "acme/api#7", None),
+        ];
+        let found = agents_at_work(&panes, 100.0);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found["acme/api#231"].agent, "Claude");
+        assert_eq!(found["acme/api#231"].pane, "p3");
+        assert!(!found["acme/api#231"].idle);
+        assert_eq!(found["acme/web#96"].agent, "Codex");
+        assert!(!found["acme/web#96"].idle);
+        assert!(
+            !found["acme/api#7"].idle,
+            "a pane that says nothing of its writing is at work"
+        );
+        let later = agents_at_work(&panes, 130.0);
+        assert!(later["acme/api#231"].idle);
+        assert!(later["acme/web#96"].idle);
+    }
 }

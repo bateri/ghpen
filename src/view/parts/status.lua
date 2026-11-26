@@ -8,6 +8,7 @@ local head = require("./head")
 local list = require("./list")
 local panel = require("./panel")
 local review = require("./review")
+local work = require("./work")
 
 local b, u, S, act = kit.b, kit.u, kit.S, kit.act
 
@@ -107,9 +108,16 @@ function status.view()
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
 		return line({ start = start, finish = status.finish() })
 	end
-	if panel.is_open() and review.is_open() then
-		-- The review of the pull request is being written: Tab goes through its fields, and the arrows
-		-- choose what it says.
+	if panel.is_open() and work.menu_open() then
+		-- The menu of the tasks is open: it has the keyboard.
+		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+		start[#start + 1] = { key = "choose", words = keyed({ "enter" }, "choose"), priority = 7 }
+		start[#start + 1] = { key = "close", words = keyed({ "escape" }, "close the menu"), priority = 6 }
+		return line({ start = start, finish = status.finish() })
+	end
+	if panel.is_open() and (review.is_open() or work.is_open()) then
+		-- The review of the pull request, or the form of Work on, is being written: Tab goes through its
+		-- fields, and the arrows choose what it says.
 		start[#start + 1] = { key = "field", words = keyed({ "tab" }, "next field"), priority = 8 }
 		start[#start + 1] = { key = "choose", words = keyed({ "left", "right" }, "choose"), priority = 7 }
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
@@ -130,6 +138,9 @@ function status.view()
 			end
 			start[#start + 1] = { key = "into", words = keyed({ "tab" }, u:target() == nil and "into the " .. what or "next"), priority = 7 }
 			start[#start + 1] = { key = "read", words = keyed({ "space" }, "scroll"), priority = 6 }
+			if u:target() == nil and commands.enabled(commands.get("go_to_agent")) then
+				start[#start + 1] = { key = "go_to_agent", words = hint({ "go_to_agent" }, "go to the agent"), priority = 6 }
+			end
 			if u:target() == nil and commands.enabled(commands.get("mark_read")) then
 				start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }
 			end
@@ -143,6 +154,14 @@ function status.view()
 	if list.count() > 0 then
 		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
 		start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
+	end
+	if commands.enabled(commands.get("go_to_agent")) then
+		local working = work.agent_of(panel.agent_ref())
+		start[#start + 1] = {
+			key = "go_to_agent",
+			words = hint({ "go_to_agent" }, "go to " .. (working ~= nil and working.agent or "the agent")),
+			priority = 6,
+		}
 	end
 	if commands.enabled(commands.get("mark_read")) then
 		start[#start + 1] = { key = "mark_read", words = hint({ "mark_read" }, "mark read"), priority = 4 }

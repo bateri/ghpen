@@ -242,6 +242,16 @@ impl Gh for Canned {
                         ),
                     };
                 }
+                "PullThreads" => {
+                    return match Self::item(call, "threads", "") {
+                        Some(text) => ran(true, &text, ""),
+                        None => ran(
+                            true,
+                            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}"#,
+                            "",
+                        ),
+                    };
+                }
                 "PullDetail" | "IssueDetail" | "IssueLinks" | "DiscussionDetail" => {
                     let (folder, ending) = match operation.as_str() {
                         "PullDetail" => ("pulls", ""),
@@ -320,16 +330,43 @@ impl Gh for Canned {
     }
 }
 
-/// What a test has of `bateri`: every run is kept, and nothing is started.
+/// What a test has of `bateri`: every run that does something is kept, and nothing is started. A look at
+/// the panes (`bateri ls`, which the page does every few seconds) is not kept: it says what the test set
+/// with `show`, or nothing.
 pub(crate) struct Panes {
     pub(crate) runs: Mutex<Vec<(String, Vec<String>)>>,
+    listing: Mutex<String>,
+    refusing: std::sync::atomic::AtomicBool,
 }
 
 impl Panes {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             runs: Mutex::new(Vec::new()),
+            listing: Mutex::new(String::new()),
+            refusing: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// bateri says no to a new pane, as it does where no app answers.
+    pub(crate) fn refuse(&self) {
+        self.refusing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The runs that did something, each as one line: the program and its arguments.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        self.runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(program, args)| format!("{program} {}", args.join(" ")))
+            .collect()
+    }
+
+    /// What `bateri ls --json` says from now on.
+    pub(crate) fn show(&self, json: &str) {
+        json.clone_into(&mut self.listing.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -341,11 +378,24 @@ impl Runner for Panes {
         _: Option<&Path>,
         _: &[(&str, &str)],
     ) -> io::Result<Ran> {
+        if args.first().map(String::as_str) == Some("ls") {
+            let listing = self
+                .listing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            return ran(true, &listing, "");
+        }
         self.runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((program.to_owned(), args.to_vec()));
-        ran(true, "", "")
+        // (A pane is made: bateri says its id.)
+        let made = matches!(args.first().map(String::as_str), Some("split" | "tab"));
+        if made && self.refusing.load(std::sync::atomic::Ordering::SeqCst) {
+            return ran(false, "", "bateri: the bateri app is not connected\n");
+        }
+        ran(true, if made { "p41\n" } else { "" }, "")
     }
 }
 
@@ -374,18 +424,33 @@ const GENEROUS_CALL: Duration = Duration::from_secs(10);
 /// A session over `gh`, in a pane of bateri where `in_bateri`: the state is kept in nobody's folder
 /// (`state`), the lists are asked for again only when the page says so.
 pub(crate) fn session_over(gh: &Arc<Canned>, in_bateri: bool, panes: &Arc<Panes>) -> Arc<Session> {
+    session_keeping(gh, in_bateri, panes, None)
+}
+
+/// The same, with a folder to keep what is handed to an agent in, and the panes looked at every 100 ms.
+pub(crate) fn session_keeping(
+    gh: &Arc<Canned>,
+    in_bateri: bool,
+    panes: &Arc<Panes>,
+    state: Option<&Path>,
+) -> Arc<Session> {
     let setup = Setup {
         path: vec![stand_in_bin()],
         in_bateri,
         folder: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
     };
-    Arc::new(Session::new(
-        Arc::clone(gh) as Arc<dyn Gh>,
-        Paths { state: None },
-        setup,
-        Arc::clone(panes) as Arc<dyn Runner>,
-        Duration::from_secs(3600),
-    ))
+    Arc::new(
+        Session::new(
+            Arc::clone(gh) as Arc<dyn Gh>,
+            Paths {
+                state: state.map(Path::to_path_buf),
+            },
+            setup,
+            Arc::clone(panes) as Arc<dyn Runner>,
+            Duration::from_secs(3600),
+        )
+        .with_agent_poll(Duration::from_millis(100)),
+    )
 }
 
 /// The directory of the stand-in commands (`bateri` and the agents are there as files that can be run:
@@ -1409,4 +1474,445 @@ fn a_review_github_refuses_says_why_under_the_form_and_keeps_the_words() {
     .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&page)));
     assert!(page.says("Review acme/api #235"), "{}", said(&page));
     assert_eq!(gh.times("AddReview"), 1);
+}
+
+// --- Work on and the agents at work -----------------------------------------------------------------
+
+/// The page over a session that keeps what it hands to an agent in a folder of its own, and the panes it
+/// asked bateri for.
+struct Bench {
+    panes: Arc<Panes>,
+    session: Arc<Session>,
+    page: Page,
+    state: tempfile::TempDir,
+}
+
+fn bench(in_bateri: bool) -> Bench {
+    let gh = Canned::new(Mode::Fine);
+    let panes = Panes::new();
+    let state = tempfile::tempdir().expect("a folder");
+    let session = session_keeping(&gh, in_bateri, &panes, Some(state.path()));
+    let page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    Bench {
+        panes,
+        session,
+        page,
+        state,
+    }
+}
+
+/// The page with the form of Work on open for the pull request `on` of the list `list` (its key).
+fn work_form(bench: &mut Bench, list: &str, on: &str, ready: &str, form: &str) {
+    if list != "1" {
+        bench.page.press(list).expect("a list");
+        bench
+            .page
+            .wait_for(WITHIN, |page| page.says(on))
+            .unwrap_or_else(|why| panic!("the list: {why:?}: {}", said(&bench.page)));
+    }
+    // (The cursor goes down the lines to the one that says `on`.)
+    for _ in 0..40 {
+        if cursor(&bench.page).contains(on) {
+            break;
+        }
+        bench.page.press("j").expect("j");
+    }
+    open_panel(&mut bench.page, on, ready);
+    assert!(
+        pressable(&bench.page, "panel-work"),
+        "{}",
+        said(&bench.page)
+    );
+    bench.page.press("w").expect("w");
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says(form))
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&bench.page)));
+    // (The program says what can be chosen: the form is whole when Start is there.)
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says("Start "))
+        .unwrap_or_else(|why| panic!("what can be chosen: {why:?}: {}", said(&bench.page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn w_opens_the_form_of_work_on_and_command_enter_hands_the_pull_request_to_bateri_once() {
+    let mut bench = bench(true);
+    work_form(
+        &mut bench,
+        "1",
+        "#231",
+        "Blocked: 1 check failing, changes requested",
+        "Work on acme/api #231",
+    );
+    for words in [
+        "Claude",
+        "Codex",
+        "Cursor",
+        "This folder",
+        "New worktree",
+        "Split right",
+        "New tab",
+        "Fix the failing checks",
+        "Start Claude",
+        "More, such as: push when the checks pass",
+    ] {
+        assert!(bench.page.says(words), "{words:?}: {}", said(&bench.page));
+    }
+    // Nothing is outside: no note under Start.
+    assert!(!bench.page.says("first-time contributor"));
+    assert!(
+        pressable(&bench.page, "work-start"),
+        "{}",
+        said(&bench.page)
+    );
+    // Nothing runs until it is pressed.
+    assert!(bench.panes.lines().is_empty());
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |_| !bench.panes.lines().is_empty())
+        .unwrap_or_else(|why| panic!("bateri is asked: {why:?}: {}", said(&bench.page)));
+    // The form and the panel are put away, and the agent is on its line.
+    bench
+        .page
+        .wait_for(WITHIN, |page| {
+            !page.says("Work on acme/api #231") && page.says("Go to Claude")
+        })
+        .unwrap_or_else(|why| panic!("the agent's mark: {why:?}: {}", said(&bench.page)));
+    bench.page.advance(0.5).expect("a moment");
+    let lines = bench.panes.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let args = bench.panes.runs.lock().unwrap().clone()[0].1.clone();
+    assert_eq!(args[0], "tab", "a new tab is the first form's");
+    assert!(args.iter().any(|word| word == "acme/api#231"), "{args:?}");
+    let at = args
+        .iter()
+        .position(|word| word == "--")
+        .expect("the program");
+    assert_eq!(args[at + 1], "claude");
+    // The prompt is the pen's own sentences: the file's place, the task, the branch. Nothing of what
+    // others wrote in the pull request is in it, and nothing lets the agent past its questions.
+    let prompt = args.last().expect("a prompt");
+    for words in [
+        "acme/api#231",
+        "context.md",
+        "fix the checks of this pull request that fail",
+        "gh pr checkout 231 -R acme/api",
+    ] {
+        assert!(prompt.contains(words), "{words:?}: {prompt}");
+    }
+    assert!(!lines[0].contains("dangerously"), "{}", lines[0]);
+    assert!(!lines[0].contains("--yolo") && !lines[0].contains("bypass"));
+    // The file is where the prompt says, private, with the failing check's lines and the conversations.
+    let file = prompt
+        .split_whitespace()
+        .find(|word| word.ends_with("context.md,") || word.ends_with("context.md."))
+        .expect("the file in the prompt")
+        .trim_end_matches([',', '.']);
+    let text = std::fs::read_to_string(file).expect("the file");
+    assert!(text.contains("## Checks that failed"), "{text}");
+    assert!(
+        text.contains("## Conversations that are not resolved"),
+        "{text}"
+    );
+    assert!(text.contains("src/api/limits.rs:42"), "{text}");
+    assert!(bench.state.path().exists());
+    // What was chosen is kept for the next form.
+    let kept = std::fs::read_to_string(bench.state.path().join("prefs.json")).expect("prefs");
+    assert!(kept.contains("\"agent\": \"claude\""), "{kept}");
+    drop(bench.session);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_menu_of_tasks_has_every_task_and_the_ones_that_do_not_apply_say_why() {
+    let mut bench = bench(true);
+    // #96 is one of the person's own with conflicts and passing checks.
+    work_form(&mut bench, "1", "#96", "Conflicts", "Work on acme/web #96");
+    assert!(
+        bench.page.says("Resolve the conflicts"),
+        "{}",
+        said(&bench.page)
+    );
+    bench.page.click("work-task").expect("the task is pressed");
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says("You opened this pull request"))
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&bench.page)));
+    for words in [
+        "Fix the failing checks",
+        "No check failed",
+        "Address the review comments",
+        "No changes requested",
+        "Review it",
+        "Continue the work",
+    ] {
+        assert!(bench.page.says(words), "{words:?}: {}", said(&bench.page));
+    }
+    // A task that does not apply is not taken; Enter on the one that does is.
+    bench.page.press("down").expect("down");
+    bench.page.press("enter").expect("enter");
+    bench.page.advance(0.3).expect("a moment");
+    bench.page.press("down").expect("down");
+    bench.page.press("down").expect("down");
+    bench.page.press("down").expect("down");
+    bench.page.press("enter").expect("enter");
+    bench
+        .page
+        .wait_for(WITHIN, |page| {
+            !page.says("You opened this pull request") && page.says("Continue the work")
+        })
+        .unwrap_or_else(|why| panic!("the task is chosen: {why:?}: {}", said(&bench.page)));
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |_| !bench.panes.lines().is_empty())
+        .expect("bateri is asked");
+    let args = bench.panes.runs.lock().unwrap().clone()[0].1.clone();
+    let prompt = args.last().expect("a prompt");
+    assert!(
+        prompt.contains("continue the work on this pull request"),
+        "{prompt}"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pull_request_of_another_repository_leaves_this_folder_dim_and_the_prompt_says_where_to_find_it()
+ {
+    let mut bench = bench(true);
+    work_form(&mut bench, "1", "#96", "Conflicts", "Work on acme/web #96");
+    // (The folder the pen is in is acme/api's.) Choosing it is not possible, and the start says new worktree.
+    assert!(
+        !pressable(&bench.page, "work-folder:here"),
+        "{}",
+        said(&bench.page)
+    );
+    assert!(pressable(&bench.page, "work-folder:worktree"));
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |_| !bench.panes.lines().is_empty())
+        .expect("bateri is asked");
+    let args = bench.panes.runs.lock().unwrap().clone()[0].1.clone();
+    let prompt = args.last().expect("a prompt");
+    assert!(prompt.contains("gh repo clone acme/web"), "{prompt}");
+    assert!(prompt.contains("beside this folder"), "{prompt}");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pull_request_by_someone_outside_says_so_under_start() {
+    let mut bench = bench(true);
+    work_form(
+        &mut bench,
+        "2",
+        "#236",
+        "Waiting for",
+        "Work on acme/api #236",
+    );
+    assert!(
+        bench
+            .page
+            .says("Written by someone outside acme (first-time contributor)"),
+        "{}",
+        said(&bench.page)
+    );
+    // It is another's: reviewing is the task the form begins with, and the prompt says nothing is sent.
+    assert!(bench.page.says("Review it"), "{}", said(&bench.page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_issue_is_worked_on_without_a_task_and_the_prompt_asks_for_a_branch_of_its_own() {
+    let mut bench = bench(true);
+    work_form(
+        &mut bench,
+        "4",
+        "#224",
+        "opened it on",
+        "Work on acme/api #224",
+    );
+    assert!(!bench.page.says("Task"), "{}", said(&bench.page));
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |_| !bench.panes.lines().is_empty())
+        .expect("bateri is asked");
+    let args = bench.panes.runs.lock().unwrap().clone()[0].1.clone();
+    let prompt = args.last().expect("a prompt");
+    assert!(prompt.contains("GitHub issue acme/api#224"), "{prompt}");
+    assert!(prompt.contains("gh pr create"), "{prompt}");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_words_of_the_person_end_the_prompt_and_stay_with_the_pull_request_until_it_is_started() {
+    let mut bench = bench(true);
+    work_form(
+        &mut bench,
+        "1",
+        "#231",
+        "Blocked: 1 check failing, changes requested",
+        "Work on acme/api #231",
+    );
+    // Tab goes through the three choices and the task to the words.
+    let editor = compose_editor("work:acme/api#231");
+    for _ in 0..5 {
+        bench.page.press("tab").expect("tab");
+        if typing_in(&bench.page, &editor) {
+            break;
+        }
+    }
+    assert!(typing_in(&bench.page, &editor), "{}", said(&bench.page));
+    bench
+        .page
+        .type_text("push when the checks pass")
+        .expect("the words");
+    // Esc takes the keyboard from the words, and Esc again puts the form away; the words are kept.
+    bench.page.press("escape").expect("escape");
+    bench.page.press("escape").expect("escape");
+    bench
+        .page
+        .wait_for(WITHIN, |page| !page.says("Work on acme/api #231"))
+        .unwrap_or_else(|why| panic!("the form goes: {why:?}: {}", said(&bench.page)));
+    bench.page.press("w").expect("w");
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says("Start Claude"))
+        .expect("the form again");
+    bench
+        .page
+        .wait_for(WITHIN, |page| {
+            page.editor_text(&compose_editor("work:acme/api#231"))
+                .is_some_and(|text| text.contains("push when"))
+        })
+        .unwrap_or_else(|why| panic!("the words came back: {why:?}: {}", said(&bench.page)));
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |_| !bench.panes.lines().is_empty())
+        .expect("bateri is asked");
+    let args = bench.panes.runs.lock().unwrap().clone()[0].1.clone();
+    let prompt = args.last().expect("a prompt");
+    assert!(prompt.ends_with("push when the checks pass"), "{prompt}");
+    assert!(
+        prompt.contains("The person who started you on this adds:"),
+        "{prompt}"
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn where_bateri_says_no_the_form_stays_and_says_why_and_outside_bateri_start_is_dim() {
+    let mut bench = bench(true);
+    bench.panes.refuse();
+    work_form(
+        &mut bench,
+        "1",
+        "#231",
+        "Blocked: 1 check failing, changes requested",
+        "Work on acme/api #231",
+    );
+    bench.page.press("mod+enter").expect("command and enter");
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says("the bateri app is not"))
+        .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&bench.page)));
+    assert!(bench.page.says("Work on acme/api #231"));
+    // Not in a pane of bateri: the form says why Start is not there.
+    let mut outside = self::bench(false);
+    outside.page.press("enter").expect("enter");
+    outside
+        .page
+        .wait_for(WITHIN, |page| page.says("Blocked"))
+        .expect("the pull request");
+    outside.page.press("w").expect("w");
+    outside
+        .page
+        .wait_for(WITHIN, |page| page.says("is not in a bateri pane"))
+        .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&outside.page)));
+    assert!(!pressable(&outside.page, "work-start"));
+}
+
+const AGENTS: &str = r#"{"windows":null,"terminals":[
+{"id":"p41","state":"running","program":"claude","label":"acme/api#231","output_at":NOW},
+{"id":"p42","state":"running","program":"codex","label":"acme/web#96","output_at":1000},
+{"id":"p43","state":"running","program":"zsh","label":"acme/api#226"},
+{"id":"p44","state":"running","program":"claude","label":"a title that is not a reference"}]}"#;
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_agent_at_work_has_its_mark_on_its_line_and_shift_w_goes_to_its_pane() {
+    let mut bench = bench(true);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_secs();
+    bench.panes.show(&AGENTS.replace("NOW", &now.to_string()));
+    bench
+        .page
+        .wait_for(WITHIN, |page| {
+            !said_of(page, "Go to Claude, at work").is_empty()
+        })
+        .unwrap_or_else(|why| panic!("the mark: {why:?}: {}", said(&bench.page)));
+    // The one that has not written for a while has stopped (its dot is a warning); a pane that runs a
+    // shell, and one named otherwise, are no agents.
+    let words = said(&bench.page);
+    assert!(
+        !said_of(&bench.page, "Go to Codex, Codex has stopped").is_empty(),
+        "{words}"
+    );
+    assert!(!words.contains("Go to Zsh"), "{words}");
+    assert_eq!(words.matches("Go to ").count(), 2, "{words}");
+    // The cursor is on #231, which has one: its key is on the line of keys, and it goes to the pane.
+    cursor_on(&mut bench.page, "#231");
+    bench
+        .page
+        .wait_for(WITHIN, |page| page.says("go to Claude"))
+        .unwrap_or_else(|why| panic!("the hint: {why:?}: {}", said(&bench.page)));
+    bench.page.press("shift+w").expect("shift w");
+    bench
+        .page
+        .wait_for(WITHIN, |_| {
+            bench
+                .panes
+                .lines()
+                .iter()
+                .any(|line| line == "bateri focus pane p41")
+        })
+        .unwrap_or_else(|why| {
+            panic!(
+                "bateri goes to the pane: {why:?}: {:?}",
+                bench.panes.lines()
+            )
+        });
+    // The mark is pressed as well.
+    bench
+        .page
+        .click("agent:acme/web#96")
+        .expect("the mark of #96");
+    bench
+        .page
+        .wait_for(WITHIN, |_| {
+            bench
+                .panes
+                .lines()
+                .iter()
+                .any(|line| line == "bateri focus pane p42")
+        })
+        .unwrap_or_else(|why| {
+            panic!(
+                "bateri goes to its pane: {why:?}: {:?}",
+                bench.panes.lines()
+            )
+        });
+    // Where the agent's pane is gone, so is its mark.
+    bench.panes.show(r#"{"windows":null,"terminals":[]}"#);
+    bench
+        .page
+        .wait_for(WITHIN, |page| !page.says("Go to Claude"))
+        .unwrap_or_else(|why| panic!("the mark goes: {why:?}: {}", said(&bench.page)));
 }

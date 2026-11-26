@@ -37,4 +37,17 @@
 - **It asks GitHub through `gh`.** Whatever `gh` is signed in to is what ghpen shows; ghpen holds no
   key. Without `gh`, or without an account, the pane says what to do, and where this is a bateri pane
   it signs in beside itself.
+- **Work on it.** `W` on an open pull request or issue hands it to Claude, Codex or Cursor in a new pane of
+  bateri: pick the agent, work in this folder or in a new worktree, a split or a new tab, and (for a pull
+  request) the task: fix the failing checks, resolve the conflicts, address the review comments, review it
+  or continue the work. The one that fits is chosen, the ones that do not say why, and your own words end
+  the prompt. The agent is given a file with the pull request, the lines of the checks that failed and the
+  conversations that are not resolved, marked as written by other people. A pull request of another
+  repository leaves "This folder" dim and tells the agent where to find the repository. No agent is let
+  past its questions.
+- **Agents at work.** A row whose pull request has an agent on it says so (Claude, at work, or stopped);
+  `Shift+W` takes the keyboard to its pane.
+- **`ghpen list` and `ghpen agent`.** `ghpen list [--reviews|--issues] [--json]` prints a list with the agent
+  on each line it works on, for a script; `ghpen agent owner/repo#n` goes to that agent's pane. Neither writes
+  to GitHub.
 - **`ghpen --text`** prints the lists in a terminal that shows no views.

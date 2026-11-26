@@ -125,6 +125,12 @@ pub struct PullDetail {
     pub base: String,
     /// The person opened it themselves.
     pub mine: bool,
+    /// Whoever wrote it has not written to the project before (a first-time contributor).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// It cannot be merged as it is: its branch and the base have changes that meet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflicting: bool,
     /// The merge line: one sentence, and how it is to be read.
     pub merge: String,
     pub tone: Tone,
@@ -162,6 +168,9 @@ pub struct IssueDetail {
     /// `open` or `closed`.
     pub state: &'static str,
     pub author: String,
+    /// Whoever wrote it has not written to the project before (a first-time contributor).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
     /// When it was opened (GitHub's time).
     pub created: String,
     pub labels: Vec<LabelRow>,

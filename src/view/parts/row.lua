@@ -94,6 +94,60 @@ local function checks(pull)
 	return slot
 end
 
+-- The name the agent's mark on the line of `ref` answers the pointer by, and the dot that says it stopped.
+function row.agent_name(ref)
+	return "agent:" .. ref
+end
+function row.idle_name(ref)
+	return "agent-idle:" .. ref
+end
+
+-- The agent that works on a pull request or an issue, after its title: a button that says where it goes,
+-- `Go to Claude`, with a ring turning while the agent's pane writes and a dot of warning where it has
+-- written nothing for a while (the agent is done, or it waits for the person: which of them cannot be
+-- told, so the tip says both). Where the list is narrow it is the ring or the dot alone. A press on it
+-- takes the keyboard to the agent's pane.
+local function agent(ref, working, whole)
+	local t = u.theme
+	local name = row.agent_name(ref)
+	kit.buttons[name] = true
+	local over = u:hovered(name)
+	local held = over and u:pressed(name)
+	local go = "Go to " .. working.agent
+	local mark = b.div()
+		:press(name)
+		:role("button")
+		:row()
+		:items_center()
+		:gap(6)
+		:h(SIZE.bar_control + 4)
+		:px(whole and 7 or 2)
+		:no_shrink()
+		:rounded(t.radius.control)
+		:bg(held and t.control_press or over and t.control_hover or whole and t.control or nil)
+		:border(1, whole and b.alpha("foreground", over and 0.22 or 0.1) or t.clear)
+		:motion({ seconds = t.motion, color = true })
+	if working.idle then
+		local stopped = working.agent .. " has stopped: it is done, or it waits for you"
+		local dot = b.div():size(7, 7):rounded(4):bg("warning")
+		if kit.has("motion.loop") then
+			dot:motion({ loop = { seconds = 1.6, opacity = 0.35 } })
+		end
+		mark:label(go .. ", " .. stopped):tip(stopped .. ". Go to its pane"):child(
+			b.div():id(row.idle_name(ref)):size(12, 12):items_center():justify_center():no_shrink():child(dot)
+		)
+		if whole then
+			mark:child(b.text(go):text_size(SIZE.small):color("warning"):no_shrink())
+		end
+		return mark
+	end
+	mark:label(go .. ", at work"):tip(working.agent .. " works on it. Go to its pane"):child(kit.spinner(12, "accent"))
+	if whole then
+		mark:child(b.text(go):text_size(SIZE.small):color("accent"):no_shrink())
+	end
+	return mark
+end
+
 local function column(width, element, right)
 	local box = b.div():w(width):no_shrink():row()
 	if right then
@@ -152,6 +206,13 @@ function row.item(item, look, o)
 	))
 	local unread = pull.unread == true
 	el:child(b.text(pull.title):weight(unread and 700 or 400):grow(1):min_w(0):truncate())
+	-- The agent that is on it (a pull request or an issue; its pane is named for its reference).
+	if o.working ~= nil and pull.number ~= nil and (pull.kind == "pr" or pull.kind == "issue") then
+		local ref = pull.repo .. "#" .. tostring(pull.number)
+		if o.working[ref] ~= nil then
+			el:child(agent(ref, o.working[ref], o.dated))
+		end
+	end
 	if o.labelled and pull.kind == "issue" and o.list ~= "inbox" then
 		for index, info in pull.labels or {} do
 			if index > 3 then
