@@ -1,0 +1,89 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_infra_58",
+    "number": 58,
+    "title": "Rotate signing keys without downtime",
+    "url": "https://github.com/acme/infra/pull/58",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "REVIEW_REQUIRED",
+    "headRefName": "mert/pr-58",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": false,
+    "author": {
+     "login": "mert"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "SUCCESS",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

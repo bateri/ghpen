@@ -8,18 +8,21 @@
 //!   read      the answers read into the model
 //!   validate  what may stand in an argument
 
+pub mod detail;
 pub mod exec;
+pub mod log;
 pub mod queries;
 pub mod read;
 pub mod validate;
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use exec::{Call, Gh, LIST_SECONDS, VERSION_SECONDS};
+use exec::{Call, Gh, LIST_SECONDS, LOG_SECONDS, VERSION_SECONDS};
 
 /// Why GitHub did not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,10 +94,24 @@ impl Client {
         seconds: u64,
         stopped: &dyn Fn() -> bool,
     ) -> Result<crate::work::runner::Ran, Problem> {
+        self.run_in(args, stdin, seconds, None, None, stopped)
+    }
+
+    fn run_in(
+        &self,
+        args: &[String],
+        stdin: Option<&str>,
+        seconds: u64,
+        dir: Option<&Path>,
+        max: Option<usize>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<crate::work::runner::Ran, Problem> {
         let call = Call {
             args,
             stdin,
             limit: Duration::from_secs(seconds),
+            dir,
+            max,
         };
         match self.gh.run(&call, stopped) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => Err(Problem::Missing),
@@ -211,6 +228,56 @@ impl Client {
         } else {
             Err(self.refused(&ran, stopped))
         }
+    }
+
+    /// The log of the job `job` of the repository `repo`, as text, at most `max` bytes of it (a job's log
+    /// is plain text; GitHub sends it from a redirect, which `gh` follows).
+    ///
+    /// # Errors
+    ///
+    /// The arguments are not what GitHub's names are, or GitHub did not say.
+    pub fn job_log(
+        &self,
+        repo: &str,
+        job: u64,
+        max: usize,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<String, Problem> {
+        let Some((owner, name)) = validate::repo(repo) else {
+            return Err(Problem::Failed("that is not a repository".to_owned()));
+        };
+        let args = vec![
+            "api".to_owned(),
+            format!("repos/{owner}/{name}/actions/jobs/{job}/logs"),
+        ];
+        let ran = self.run_in(&args, None, LOG_SECONDS, None, Some(max), stopped)?;
+        if ran.ok {
+            Ok(ran.out)
+        } else {
+            Err(self.refused(&ran, stopped))
+        }
+    }
+
+    /// The repository (`owner/name`) of the folder `dir`, where it is one of GitHub's: what `gh repo view`
+    /// says there. Nothing where it is not (or `gh` cannot tell).
+    #[must_use]
+    pub fn repo_of(&self, dir: &Path, stopped: &dyn Fn() -> bool) -> Option<String> {
+        let args: Vec<String> = [
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner",
+            "-q",
+            ".nameWithOwner",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let ran = self
+            .run_in(&args, None, VERSION_SECONDS, Some(dir), Some(1024), stopped)
+            .ok()?;
+        let name = ran.out.trim().to_owned();
+        (ran.ok && validate::repo(&name).is_some()).then_some(name)
     }
 
     /// Who `gh` is signed in as.

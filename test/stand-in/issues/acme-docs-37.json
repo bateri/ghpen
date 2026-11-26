@@ -1,0 +1,38 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_docs_37",
+    "number": 37,
+    "title": "Document the webhook signature",
+    "url": "https://github.com/acme/docs/issues/37",
+    "body": "Short description of the problem.",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "docs",
+       "color": "0e8a16"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

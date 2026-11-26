@@ -10,8 +10,10 @@ local help = require("./parts/help")
 local list = require("./parts/list")
 local lists = require("./parts/lists")
 local palette = require("./parts/palette")
+local panel = require("./parts/panel")
 local screens = require("./parts/screens")
 local status = require("./parts/status")
+local words = require("./parts/words")
 
 local b, u, S, SIZE, act, lib = kit.b, kit.u, kit.S, kit.SIZE, kit.act, kit.lib
 
@@ -26,6 +28,10 @@ end
 commands.when.list = function()
 	return S.screen == "list" and not modal()
 end
+-- The head and the list are on the page: not where the pull request or the issue has the pane.
+local function listed()
+	return commands.when.list() and not S.covered
+end
 commands.when.helpable = function()
 	return S.screen == "list" and not modal()
 end
@@ -39,10 +45,20 @@ commands.when.idle = function()
 	return commands.when.list() and not head.typing()
 end
 commands.when.headed = function()
-	return commands.when.list()
+	return listed()
 end
 commands.when.shown = function()
-	return commands.when.list()
+	return listed()
+end
+-- What GitHub told of the pull request or the issue open, and the person is not writing.
+commands.when.detailed = function()
+	return commands.when.list() and panel.detail() ~= nil and not head.typing()
+end
+commands.when.logged = function()
+	return commands.when.detailed() and panel.log_url() ~= nil
+end
+commands.when.searching = function()
+	return listed() and head.typing() and head.words() ~= ""
 end
 -- The row the keys are for: the one under the cursor.
 local function current_row()
@@ -54,7 +70,7 @@ commands.when.single = function()
 end
 commands.when.linkable = function()
 	local row = current_row()
-	return commands.when.list() and row ~= nil and row.url ~= nil and row.url ~= ""
+	return commands.when.list() and row ~= nil and row.url ~= nil and row.url ~= "" and not head.typing()
 end
 commands.when.signed_out = function()
 	return S.screen == "signed_out" and not modal()
@@ -62,10 +78,12 @@ end
 
 local cmds = lib.commands(commands.for_library())
 
--- Opens a row: the pull request, the issue or the notification on GitHub for now (the panel beside the
--- list comes with the panel).
+-- Opens a row: a pull request or an issue in the panel beside the list; the rest on GitHub.
 act.open = function(item)
 	local row = item.row
+	if panel.show(row) then
+		return true
+	end
 	if row ~= nil and row.url ~= nil and row.url ~= "" then
 		return { link = row.url }
 	end
@@ -74,8 +92,31 @@ end
 
 act.enter = list.enter
 
+-- The edge between the list and the panel, the kit's split: dragged, or moved with the arrow keys while it
+-- has the keyboard, it sizes the panel between its least and what leaves the list its head (`panel.most`).
+local EDGE = "side-edge"
+local edge = { size = SIZE.side_least, drawer = false }
+
+local function on_the_edge()
+	return u:target() == u:name(EDGE, "handle")
+end
+
+-- Sizes the panel by `by` points, as far as it goes, and keeps it. The reply.
+local function size_side(by)
+	local now = panel.width(S.width)
+	local to = math.min(math.max(now + by, SIZE.side_least), panel.most(S.width))
+	if to ~= now then
+		panel.keep(to)
+		act.panel_width(to)
+	end
+	return true
+end
+
 local function command(id)
-	if id == "fold" then
+	if (id == "fold" or id == "unfold") and on_the_edge() then
+		-- (The keyboard is on the edge: its arrows move it, left to widen the panel.)
+		return size_side(id == "fold" and SIZE.edge_step or -SIZE.edge_step)
+	elseif id == "fold" then
 		list.fold(true)
 	elseif id == "unfold" then
 		list.fold(false)
@@ -104,6 +145,25 @@ local function command(id)
 		act.refresh()
 	elseif id == "copy_login" then
 		return { copy = screens.LOGIN }
+	elseif id == "log_link" then
+		local url = panel.log_url()
+		return url ~= nil and { link = url } or true
+	elseif id == "conversation" then
+		panel.to_conversation()
+	elseif id == "copy_branch" then
+		local detail = panel.detail()
+		return detail ~= nil and detail.head ~= nil and { copy = detail.head } or true
+	elseif id == "copy_checkout" then
+		local info = panel.info()
+		if info ~= nil and info.kind == "pull" then
+			return { copy = string.format("gh pr checkout %d -R %s", info.number, info.repo) }
+		end
+	elseif id == "search" then
+		local text = head.words()
+		if text ~= "" then
+			act.search("pulls", text, "Search: " .. text)
+			return head.leave()
+		end
 	elseif id == "palette" then
 		palette.show()
 	elseif id == "help" then
@@ -163,18 +223,62 @@ local function body()
 	return list.view(S.room):motion({ enter = { opacity = 0, seconds = 0.24 } })
 end
 
+-- What stands beside the list (or has the pane), `width` points wide, in a box that fades in as it opens.
+-- (It does not slide: going from one pull request to the next does not bring it in again.)
+local function beside(width)
+	return b.div()
+		:id("side")
+		:row()
+		:w(width)
+		:h_full()
+		:min_h(0)
+		:no_shrink()
+		:motion({ enter = { opacity = 0, seconds = 0.24 } })
+		:child(panel.view(width))
+end
+
+-- The list and its head and, beside them, the pull request or the issue from the top of the page to the
+-- line of keys, with the edge between them. In a pane too narrow for both the panel has the pane to
+-- itself: the head is the list's, and it goes with the list.
 local function listing()
 	local page = b.div():col():grow(1):min_h(0)
-	page:child(head.view(S.room))
-	page:child(body())
-	return page
+	if S.covered then
+		return page:child(b.div():row():grow(1):min_h(0):child(beside(S.width)))
+	end
+	local left = b.div():col():grow(1):min_w(0):min_h(0)
+	left:child(head.view(S.room))
+	left:child(body())
+	local row = b.div():row():grow(1):min_h(0)
+	if not S.panel_open then
+		return page:child(row:child(left))
+	end
+	local width = panel.width(S.width)
+	edge.size = width
+	return page:child(row:child(u:split(EDGE, {
+		state = edge,
+		side = "end",
+		min = SIZE.side_least,
+		max = panel.most(S.width),
+		label = "Panel width",
+		first = left,
+		second = beside(width),
+	})))
 end
 
 local function render(size, now, reduce_motion)
 	u:begin(size, now, reduce_motion)
 	S.now, S.width, S.height = now, size.w, size.h
-	S.room = S.width
 	S.screen = screen()
+	if S.screen ~= "list" then
+		panel.close()
+	end
+	panel.begin()
+	S.panel_open = S.screen == "list" and panel.is_open()
+	-- The panel has the whole pane (it is too narrow for the list beside it): the list and its head are not
+	-- on the page, and no key is theirs.
+	S.covered = S.panel_open and S.width < SIZE.beside
+	-- The list's room, and its head's: the page's, less what stands beside it and the edge between them.
+	S.room = (S.panel_open and not S.covered) and S.width - panel.width(S.width) - SIZE.edge or S.width
 	local root = b.div():size_full():col():bg("background"):color("foreground"):family("terminal")
 	if S.screen == "boot" then
 		root:child(booting())
@@ -208,6 +312,10 @@ end
 -- --- What the person does ------------------------------------------------------------------------------
 
 local function press(id)
+	local taken = panel.press(id)
+	if taken ~= nil then
+		return taken
+	end
 	if id == "refresh" or id == "retry" or id == "again" then
 		act.refresh()
 	elseif id == "open-cli" then
@@ -216,7 +324,7 @@ local function press(id)
 		act.sign_in()
 	elseif id == "copy-login" then
 		return { copy = screens.LOGIN }
-	elseif id == "lists" then
+	elseif id == "lists" or id == "more" then
 		lists.show()
 	elseif string.sub(id, 1, 4) == "tab:" then
 		-- (A tab of the head: the list of its key.)
@@ -255,14 +363,30 @@ local function on_action(action)
 		return true
 	elseif from == "commands" and kind == "command" then
 		return command(action.id)
+	elseif from == EDGE and kind == "resize" then
+		-- The edge goes with the pointer; where it is let go (or a key moved it) the width is kept.
+		panel.keep(math.floor(action.size + 0.5))
+		if action.final then
+			act.panel_width(math.floor(action.size + 0.5))
+		end
+		return true
 	end
 	return true
 end
 
--- Esc closes what is on top: the words of the filter. A reply, or nil.
+-- Esc closes what is on top: the pull request or the issue beside the list, the words of the filter, a
+-- search (back to the list it came from). A reply, or nil.
 local function back()
+	if panel.is_open() then
+		panel.close()
+		return true
+	end
 	if head.field.value ~= "" then
 		head.set("")
+		return true
+	end
+	if S.list == "search" then
+		act.leave_search()
 		return true
 	end
 	return nil
@@ -301,12 +425,47 @@ local function key(event)
 	end
 	if u.holder ~= "page" then
 		-- In the field the arrows are the list's and the words stay in it.
+		if S.covered then
+			return nil
+		end
 		return list.key(event, true)
 	end
-	if event.key == "escape" then
-		return back()
+	-- A control the keyboard is on (a button of the panel, a line of its checks) is there to press and for
+	-- nothing else: any other key is the list's and takes the keyboard back first. Esc gives it back and
+	-- does no more. The edge between the list and the panel is moved by the arrows, not pressed.
+	local gave = nil
+	if u:target() ~= nil and not on_the_edge() and event.key ~= "tab" and event.key ~= "enter" and event.key ~= " " then
+		local mods = event.mods or {}
+		if not (event.key == "shift" or event.key == "control" or event.key == "alt" or event.key == "command") then
+			gave = u:focus(nil)
+			if event.key == "escape" and plain then
+				return gave
+			end
+		end
 	end
-	return list.key(event, false)
+	local reply = nil
+	if S.covered then
+		-- The panel has the pane: j and k are the next and the previous pull request, and the arrows and
+		-- the space bar read.
+		if plain and (event.key == "j" or event.key == "k") then
+			panel.step(event.key == "j" and 1 or -1)
+			reply = true
+		else
+			reply = panel.key(event, true)
+		end
+	elseif event.key == " " and panel.is_open() then
+		reply = panel.key(event, false)
+	end
+	if reply == nil and event.key == "escape" then
+		reply = back()
+	end
+	if reply == nil and not S.covered then
+		reply = list.key(event, false)
+	end
+	if reply == nil and S.covered and plain and (event.key == "enter" or event.key == "o") then
+		reply = true
+	end
+	return b.merge(gave, reply)
 end
 
 -- The pointer's shape over what the page answers itself, `over` being under it: the hand over a line or
@@ -334,6 +493,10 @@ local function handle(event)
 	local reply, actions, taken = u:handle(event)
 	for _, action in actions do
 		reply = b.merge(reply, on_action(action))
+	end
+	-- A link in the words of someone else, clicked.
+	if panel.is_open() and (kind == "press" or kind == "release") then
+		reply = b.merge(reply, words.click(event))
 	end
 	local over = nil
 	if POINTER[kind] then

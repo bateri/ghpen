@@ -1,0 +1,110 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_235",
+    "number": 235,
+    "title": "Stream the audit log export",
+    "url": "https://github.com/acme/api/pull/235",
+    "body": "Streams the audit log export instead of building it in memory.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "REVIEW_REQUIRED",
+    "headRefName": "deniz/pr-235",
+    "baseRefName": "main",
+    "additions": 210,
+    "deletions": 31,
+    "viewerDidAuthor": false,
+    "author": {
+     "login": "deniz"
+    },
+    "reviewRequests": {
+     "nodes": [
+      {
+       "requestedReviewer": {
+        "__typename": "User",
+        "login": "ada"
+       }
+      }
+     ]
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "SUCCESS",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 3,
+     "nodes": [
+      {
+       "path": "src/audit/export.rs",
+       "additions": 140,
+       "deletions": 30,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/audit/mod.rs",
+       "additions": 4,
+       "deletions": 1,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "tests/export.rs",
+       "additions": 66,
+       "deletions": 0,
+       "changeType": "ADDED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "deniz"
+       },
+       "createdAt": "2026-11-09T09:00:00Z",
+       "body": "I tried it on a 2 GB log: the memory stays flat."
+      }
+     ]
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

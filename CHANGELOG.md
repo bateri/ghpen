@@ -8,6 +8,17 @@
   check, requested changes or a conflict), Ready to merge, In review and Draft, with Merged and Closed
   (the last 14 days) folded. Each row says its checks and, in a word, why it is where it is. The
   Reviews, Inbox and My issues lists are one key away (`2`, `3`, `4`), and `/` filters the list.
+- **A pull request or an issue beside the list.** Enter (or a click) opens it: the merge line says in one
+  sentence why it cannot merge yet, the checks that fail or still run, who reviewed and who is waited
+  for, the files with their diffstat, the description and the conversation. A failed check unfolds to the
+  lines around its error, not the whole log. The panel follows the cursor, is sized by its edge, and where
+  the pane is too narrow for both it has the pane (`j` and `k` go to the next pull request). An issue
+  shows its labels, assignees, milestone, sub-issues and the pull request that closes it.
+- **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
+  repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
+  Esc goes back to the list you came from.
+- **Copy keys.** `⌘⇧B` copies the branch, `⌘⇧L` the link, `⌘⇧I` the reference, and the palette copies the
+  `gh pr checkout` command.
 - **It asks GitHub through `gh`.** Whatever `gh` is signed in to is what ghpen shows; ghpen holds no
   key. Without `gh`, or without an account, the pane says what to do, and where this is a bateri pane
   it signs in beside itself.

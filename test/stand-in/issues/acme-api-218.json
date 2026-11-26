@@ -1,0 +1,42 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_api_218",
+    "number": 218,
+    "title": "Let a key be limited to read-only endpoints",
+    "url": "https://github.com/acme/api/issues/218",
+    "body": "Short description of the problem.",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "api",
+       "color": "0075ca"
+      },
+      {
+       "name": "security",
+       "color": "e99695"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

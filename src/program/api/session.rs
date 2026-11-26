@@ -7,14 +7,16 @@ use std::sync::Arc;
 use pencere::Options;
 use serde::{Deserialize, Serialize};
 
-use super::lists::{Snapshot, snapshot};
+use super::lists::{Snapshot, search_snapshot, snapshot};
 use super::{Failure, call};
-use crate::session::{List, Session};
+use crate::session::{Kind, List, Session};
 use crate::state::prefs;
 
 /// The longest filter taken, in characters, and the most groups folded one way or the other.
 const FILTER_MOST: usize = 200;
 const FOLDS_MOST: usize = 64;
+/// The longest words of a GitHub search taken, in characters.
+const SEARCH_MOST: usize = 256;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,9 +69,22 @@ struct ViewParams {
     seq: Option<u64>,
     /// The person's day, `2026-11-24`, by their own clock.
     today: Option<String>,
+    /// What `search` is a list of: the words and what they look for.
+    search: Option<SearchParams>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchParams {
+    /// `pulls` or `issues`.
+    kind: String,
+    query: String,
 }
 
 fn view(session: &Session, params: ViewParams) -> Result<Snapshot, Failure> {
+    if params.list == "search" {
+        return searched(session, params);
+    }
     let Some(list) = List::parse(&params.list) else {
         return Err(Failure::BadParams(format!(
             "list is {:?}: mine, reviews, inbox or issues",
@@ -99,6 +114,36 @@ fn view(session: &Session, params: ViewParams) -> Result<Snapshot, Failure> {
         params.today.as_deref(),
         params.seq,
     ))
+}
+
+/// The list of what GitHub found for words of the person's.
+fn searched(session: &Session, params: ViewParams) -> Result<Snapshot, Failure> {
+    let Some(search) = params.search else {
+        return Err(Failure::BadParams(
+            "search is needed where list is search".to_owned(),
+        ));
+    };
+    let Some(kind) = Kind::parse(&search.kind) else {
+        return Err(Failure::BadParams(format!(
+            "kind is {:?}: pulls or issues",
+            search.kind
+        )));
+    };
+    let query = search.query.trim();
+    if query.is_empty() || query.chars().count() > SEARCH_MOST {
+        return Err(Failure::BadParams(format!(
+            "query is 1 to {SEARCH_MOST} characters"
+        )));
+    }
+    let filter = params.filter.unwrap_or_default();
+    if filter.chars().count() > FILTER_MOST {
+        return Err(Failure::BadParams(format!(
+            "filter is longer than {FILTER_MOST} characters"
+        )));
+    }
+    let folds = params.folds.unwrap_or_default();
+    session.want_search(kind, query);
+    Ok(search_snapshot(session, &filter, &folds, params.seq))
 }
 
 #[derive(Serialize)]

@@ -1,0 +1,89 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_153",
+    "number": 153,
+    "title": "Fix the date picker",
+    "url": "https://github.com/acme/api/pull/153",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "APPROVED",
+    "headRefName": "mert/pr-153",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": false,
+    "author": {
+     "login": "mert"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "SUCCESS",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

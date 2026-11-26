@@ -1,0 +1,202 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_231",
+    "number": 231,
+    "title": "Add per-key rate limits to the public API",
+    "url": "https://github.com/acme/api/pull/231",
+    "body": "Adds a per-key limit to every public endpoint.\n\n- The window is **60 seconds**, sliding.\n- A key over its limit gets a `429` with a `Retry-After` header.\n- Limits are read from the `keys` table, so a plan change needs no deploy.\n\nCloses #224.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "CHANGES_REQUESTED",
+    "headRefName": "ada/rate-limits",
+    "baseRefName": "main",
+    "additions": 214,
+    "deletions": 31,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": [
+      {
+       "requestedReviewer": {
+        "__typename": "User",
+        "login": "mert"
+       }
+      },
+      {
+       "requestedReviewer": {
+        "__typename": "Team",
+        "name": "api-reviewers"
+       }
+      }
+     ]
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "state": "CHANGES_REQUESTED",
+       "author": {
+        "login": "deniz"
+       }
+      },
+      {
+       "state": "APPROVED",
+       "author": {
+        "login": "lena"
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "isResolved": false
+      },
+      {
+       "isResolved": false
+      }
+     ]
+    },
+    "statusCheckRollup": {
+     "state": "FAILURE",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "typecheck",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7003,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7003"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "docs",
+        "status": "COMPLETED",
+        "conclusion": "SKIPPED",
+        "databaseId": 7004,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7004"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "deploy preview",
+        "status": "IN_PROGRESS",
+        "conclusion": null,
+        "databaseId": 7005,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7005"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 6,
+     "nodes": [
+      {
+       "path": "src/api/limits.rs",
+       "additions": 120,
+       "deletions": 4,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/api/mod.rs",
+       "additions": 12,
+       "deletions": 9,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/api/window.rs",
+       "additions": 22,
+       "deletions": 0,
+       "changeType": "ADDED"
+      },
+      {
+       "path": "tests/limits.rs",
+       "additions": 56,
+       "deletions": 0,
+       "changeType": "ADDED"
+      },
+      {
+       "path": "docs/usage-page.md",
+       "additions": 3,
+       "deletions": 14,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "Cargo.toml",
+       "additions": 1,
+       "deletions": 4,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "mert"
+       },
+       "createdAt": "2026-11-07T09:00:00Z",
+       "body": "Does the window reset on deploy?"
+      },
+      {
+       "author": {
+        "login": "ada"
+       },
+       "createdAt": "2026-11-07T11:00:00Z",
+       "body": "No, it lives in Redis."
+      }
+     ]
+    },
+    "reviews": {
+     "nodes": [
+      {
+       "author": {
+        "login": "deniz"
+       },
+       "createdAt": "2026-11-08T10:00:00Z",
+       "state": "CHANGES_REQUESTED",
+       "body": "The retry test is flaky on slow runners. Please make the clock injectable."
+      },
+      {
+       "author": {
+        "login": "lena"
+       },
+       "createdAt": "2026-11-08T12:00:00Z",
+       "state": "APPROVED",
+       "body": "Looks good to me."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

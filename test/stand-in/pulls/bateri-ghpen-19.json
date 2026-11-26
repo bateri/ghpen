@@ -1,0 +1,113 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_bateri_ghpen_19",
+    "number": 19,
+    "title": "Bind Command R to refresh",
+    "url": "https://github.com/bateri/ghpen/pull/19",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "REVIEW_REQUIRED",
+    "headRefName": "mert/pr-19",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": false,
+    "author": {
+     "login": "mert"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "FAILURE",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "typecheck",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7003,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7003"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "docs",
+        "status": "COMPLETED",
+        "conclusion": "SKIPPED",
+        "databaseId": 7004,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7004"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "deploy preview",
+        "status": "IN_PROGRESS",
+        "conclusion": null,
+        "databaseId": 7005,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7005"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

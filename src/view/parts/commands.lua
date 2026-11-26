@@ -17,7 +17,11 @@ local TABLE = {
 	{ id = "unfold", title = "Open the group", group = "Move", keys = { "right" }, when = "shown" },
 	{ id = "open", title = "Open", group = "Pull request", keys = { "enter", "o" }, native = true },
 	{ id = "link", title = "Open on GitHub", group = "Pull request", keys = { "shift+o" }, when = "linkable" },
+	{ id = "log_link", title = "Open the log on GitHub", group = "Pull request", keys = { "shift+l" }, when = "logged" },
+	{ id = "conversation", title = "Go to the conversation", group = "Pull request", keys = { "c" }, when = "detailed" },
 	{ id = "copy_id", title = "Copy the reference", group = "Copy", keys = { "mod+shift+i" }, when = "single" },
+	{ id = "copy_branch", title = "Copy the branch name", group = "Copy", keys = { "mod+shift+b" }, when = "detailed" },
+	{ id = "copy_checkout", title = "Copy the checkout command", group = "Copy", keys = {}, when = "detailed" },
 	{ id = "copy_link", title = "Copy the link", group = "Copy", keys = { "mod+shift+l" }, when = "single" },
 	{ id = "lists", title = "Go to a list", group = "Everywhere", keys = { "g" }, when = "headed" },
 	{ id = "list_mine", title = "Show my pull requests", group = "Everywhere", keys = { "1" }, when = "headed" },
@@ -25,6 +29,7 @@ local TABLE = {
 	{ id = "list_inbox", title = "Show the inbox", group = "Everywhere", keys = { "3" }, when = "headed" },
 	{ id = "list_issues", title = "Show my issues", group = "Everywhere", keys = { "4" }, when = "headed" },
 	{ id = "filter", title = "Filter the list", group = "Everywhere", keys = { "/" }, when = "headed" },
+	{ id = "search", title = "Search GitHub for the words", group = "Everywhere", keys = { "mod+enter" }, when = "searching" },
 	{ id = "refresh", title = "Ask GitHub again", group = "Everywhere", keys = { "mod+r" }, when = "keyed" },
 	{ id = "copy_login", title = "Copy gh auth login", group = "Everywhere", keys = { "mod+shift+c" }, when = "signed_out" },
 	{ id = "palette", title = "Find a command", group = "Everywhere", keys = { "mod+k" }, when = "chord" },
@@ -80,7 +85,8 @@ local LIBRARY = {}
 function commands.for_library()
 	local out = {}
 	for _, command in TABLE do
-		if not command.native then
+		-- (A command with no key is the palette's alone.)
+		if not command.native and #command.keys > 0 then
 			local entry = {
 				id = command.id,
 				title = command.title,

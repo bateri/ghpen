@@ -1,0 +1,576 @@
+{
+ "data": {
+  "search": {
+   "nodes": [
+    {
+     "id": "PR_acme_api_231",
+     "number": 231,
+     "title": "Add per-key rate limits to the public API",
+     "url": "https://github.com/acme/api/pull/231",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "CHANGES_REQUESTED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "ada/rate-limits",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "typecheck",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docs",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_226",
+     "number": 226,
+     "title": "Drop the v1 usage endpoint",
+     "url": "https://github.com/acme/api/pull/226",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "headRefName": "ada/pr-226",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test (macos)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_227",
+     "number": 227,
+     "title": "Return 429 with a Retry-After header",
+     "url": "https://github.com/acme/api/pull/227",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/retry-after",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_229",
+     "number": 229,
+     "title": "Cache the pricing table at the edge",
+     "url": "https://github.com/acme/api/pull/229",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "ada/pr-229",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_233",
+     "number": 233,
+     "title": "Try a sliding window in Redis",
+     "url": "https://github.com/acme/api/pull/233",
+     "isDraft": true,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": null,
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "ada/pr-233",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "ada"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "PENDING",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_235",
+     "number": 235,
+     "title": "Stream the audit log export",
+     "url": "https://github.com/acme/api/pull/235",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "deniz/pr-235",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "deniz"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_236",
+     "number": 236,
+     "title": "Fix the wording of the 429 message",
+     "url": "https://github.com/acme/api/pull/236",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-10T10:00:00Z",
+     "headRefName": "kofi-dev/pr-236",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "kofi-dev"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_230",
+     "number": 230,
+     "title": "Split the billing worker from the API",
+     "url": "https://github.com/acme/api/pull/230",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "headRefName": "lena/pr-230",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "lena"
+     },
+     "reviewRequests": {
+      "totalCount": 1
+     },
+     "statusCheckRollup": {
+      "state": "PENDING",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "deploy preview",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_151",
+     "number": 151,
+     "title": "Switch to the new logger",
+     "url": "https://github.com/acme/api/pull/151",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-08T10:00:00Z",
+     "headRefName": "deniz/pr-151",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "deniz"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_153",
+     "number": 153,
+     "title": "Fix the date picker",
+     "url": "https://github.com/acme/api/pull/153",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-06T10:00:00Z",
+     "headRefName": "mert/pr-153",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "mert"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "PR_acme_api_155",
+     "number": 155,
+     "title": "Update the Dockerfile",
+     "url": "https://github.com/acme/api/pull/155",
+     "isDraft": false,
+     "state": "OPEN",
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "reviewDecision": "APPROVED",
+     "createdAt": "2026-11-01T10:00:00Z",
+     "updatedAt": "2026-11-04T10:00:00Z",
+     "headRefName": "deniz/pr-155",
+     "baseRefName": "main",
+     "authorAssociation": "MEMBER",
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "author": {
+      "login": "deniz"
+     },
+     "reviewRequests": {
+      "totalCount": 0
+     },
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "test (linux)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

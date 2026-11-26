@@ -3,6 +3,7 @@
 //! option (a query, the words a person wrote) on its stdin.
 
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ pub const QUIET: [(&str, &str); 5] = [
 /// How long `gh` is given to say its version, and to list (it asks GitHub).
 pub const VERSION_SECONDS: u64 = 3;
 pub const LIST_SECONDS: u64 = 20;
+pub const LOG_SECONDS: u64 = 30;
 
 /// One run of `gh`.
 pub struct Call<'a> {
@@ -28,6 +30,10 @@ pub struct Call<'a> {
     /// What `gh` is given on its stdin (the body of a GraphQL call), where it takes any.
     pub stdin: Option<&'a str>,
     pub limit: Duration,
+    /// The folder `gh` is run in, where it is not the pen's own (`gh repo view` is of a folder).
+    pub dir: Option<&'a Path>,
+    /// The most bytes of its output that are kept: the rest is read and let go.
+    pub max: Option<usize>,
 }
 
 /// The way `gh` is run: a trait so that a test says what `gh` answers without running the system's.
@@ -71,6 +77,9 @@ impl Gh for System {
         for (name, value) in QUIET {
             command.env(name, value);
         }
+        if let Some(dir) = call.dir {
+            command.current_dir(dir);
+        }
         let mut child = command.spawn()?;
         // The body goes in on a thread of its own, so that a child that writes before it has read
         // all of it is not waited on by both.
@@ -84,11 +93,20 @@ impl Gh for System {
             _ => None,
         };
         // Each pipe is read as it fills, so that a child that writes much is not held on a full pipe.
-        let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let read = |pipe: Option<Box<dyn Read + Send>>, max: Option<usize>| {
             std::thread::spawn(move || {
                 let mut bytes = Vec::new();
                 if let Some(mut pipe) = pipe {
-                    let _ = pipe.read_to_end(&mut bytes);
+                    match max {
+                        Some(max) => {
+                            let _ = (&mut pipe).take(max as u64).read_to_end(&mut bytes);
+                            // The rest is read and let go, so that the child is not held on a full pipe.
+                            let _ = io::copy(&mut pipe, &mut io::sink());
+                        }
+                        None => {
+                            let _ = pipe.read_to_end(&mut bytes);
+                        }
+                    }
                 }
                 bytes
             })
@@ -98,12 +116,14 @@ impl Gh for System {
                 .stdout
                 .take()
                 .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            call.max,
         );
         let err = read(
             child
                 .stderr
                 .take()
                 .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            None,
         );
         let deadline = Instant::now() + call.limit;
         loop {

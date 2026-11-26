@@ -1,0 +1,89 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_226",
+    "number": 226,
+    "title": "Drop the v1 usage endpoint",
+    "url": "https://github.com/acme/api/pull/226",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "REVIEW_REQUIRED",
+    "headRefName": "ada/pr-226",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "FAILURE",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "test (macos)",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

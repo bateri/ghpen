@@ -1,0 +1,56 @@
+{
+ "data": {
+  "search": {
+   "nodes": [
+    {
+     "id": "I_acme_api_224",
+     "number": 224,
+     "title": "Rate limit headers are missing on 304",
+     "url": "https://github.com/acme/api/issues/224",
+     "updatedAt": "2026-11-09T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "bug",
+        "color": "d73a4a"
+       },
+       {
+        "name": "api",
+        "color": "0075ca"
+       }
+      ]
+     },
+     "status": null
+    },
+    {
+     "id": "I_acme_api_218",
+     "number": 218,
+     "title": "Let a key be limited to read-only endpoints",
+     "url": "https://github.com/acme/api/issues/218",
+     "updatedAt": "2026-11-07T10:00:00Z",
+     "closed": false,
+     "repository": {
+      "nameWithOwner": "acme/api"
+     },
+     "labels": {
+      "nodes": [
+       {
+        "name": "api",
+        "color": "0075ca"
+       },
+       {
+        "name": "security",
+        "color": "e99695"
+       }
+      ]
+     },
+     "status": null
+    }
+   ]
+  }
+ }
+}

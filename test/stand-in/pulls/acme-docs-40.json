@@ -1,0 +1,59 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_docs_40",
+    "number": 40,
+    "title": "Write the 3.0 migration guide",
+    "url": "https://github.com/acme/docs/pull/40",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "REVIEW_REQUIRED",
+    "headRefName": "ada/pr-40",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": null,
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

@@ -174,6 +174,8 @@ local function tabs()
 	for _, one in lists.ALL do
 		row:child(tab(one))
 	end
+	-- More: the card of lists, which finds the folder's repository and searches GitHub.
+	row:child(kit.button("more", "More", { chevron = true, tip = "Go to a repository's pull requests, or search GitHub" }))
 	return row
 end
 
@@ -185,6 +187,8 @@ local function what()
 		return "Filter notifications"
 	elseif S.list == "issues" then
 		return "Filter issues"
+	elseif S.list == "search" then
+		return "Filter the results"
 	end
 	return "Filter pull requests"
 end

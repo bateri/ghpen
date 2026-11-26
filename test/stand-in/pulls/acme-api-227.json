@@ -1,0 +1,127 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_227",
+    "number": 227,
+    "title": "Return 429 with a Retry-After header",
+    "url": "https://github.com/acme/api/pull/227",
+    "body": "Sends `Retry-After` in seconds, the form the clients parse today.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "APPROVED",
+    "headRefName": "ada/retry-after",
+    "baseRefName": "main",
+    "additions": 42,
+    "deletions": 2,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "state": "APPROVED",
+       "author": {
+        "login": "lena"
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "isResolved": true
+      },
+      {
+       "isResolved": true
+      }
+     ]
+    },
+    "statusCheckRollup": {
+     "state": "SUCCESS",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/api/errors.rs",
+       "additions": 18,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "tests/errors.rs",
+       "additions": 24,
+       "deletions": 0,
+       "changeType": "ADDED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "deniz"
+       },
+       "createdAt": "2026-11-07T09:00:00Z",
+       "body": "Seconds, or an HTTP date in the header?"
+      },
+      {
+       "author": {
+        "login": "ada"
+       },
+       "createdAt": "2026-11-07T10:00:00Z",
+       "body": "Seconds. It is what the clients parse today."
+      }
+     ]
+    },
+    "reviews": {
+     "nodes": [
+      {
+       "author": {
+        "login": "lena"
+       },
+       "createdAt": "2026-11-08T12:00:00Z",
+       "state": "APPROVED",
+       "body": "Ship it."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

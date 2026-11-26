@@ -31,6 +31,18 @@ reviewed: search(query: $reviewed, type: ISSUE, first: 30) {{ issueCount nodes {
     )
 }
 
+#[must_use]
+pub fn search_pulls() -> String {
+    format!(
+        "query SearchPulls($query: String!) {{ search(query: $query, type: ISSUE, first: 50) {{ \
+nodes {{ ... on PullRequest {{ ...ListPull }} }} }} }} {LIST_PULL}"
+    )
+}
+
+pub const SEARCH_ISSUES: &str = "query SearchIssues($query: String!) { search(query: $query, type: ISSUE, first: 50) { \
+nodes { ... on Issue { id number title url updatedAt closed repository { nameWithOwner } \
+labels(first: 6) { nodes { name color } } status { name } } } } }";
+
 pub const MY_ISSUES: &str = "query MyIssues($query: String!) { search(query: $query, type: ISSUE, first: 50) { \
 nodes { ... on Issue { id number title url updatedAt closed repository { nameWithOwner } \
 labels(first: 6) { nodes { name color } } status { name } } } } }";
@@ -63,6 +75,15 @@ pub mod search {
     pub fn reviewed() -> String {
         "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc".to_owned()
     }
+    /// What the person typed, as a search of pull requests: their words are GitHub's search language.
+    #[must_use]
+    pub fn pulls(words: &str) -> String {
+        format!("is:pr archived:false {}", words.trim())
+    }
+    #[must_use]
+    pub fn issues(words: &str) -> String {
+        format!("is:issue archived:false {}", words.trim())
+    }
     #[must_use]
     pub fn assigned_issues() -> String {
         "is:issue is:open assignee:@me archived:false sort:updated-desc".to_owned()
@@ -79,6 +100,8 @@ mod tests {
             ("MyPulls", my_pulls()),
             ("ReviewPulls", review_pulls()),
             ("MyIssues", MY_ISSUES.to_owned()),
+            ("SearchPulls", search_pulls()),
+            ("SearchIssues", SEARCH_ISSUES.to_owned()),
             ("Viewer", VIEWER.to_owned()),
         ] {
             assert!(text.starts_with(&format!("query {name}")), "{name}");

@@ -37,6 +37,9 @@ const MY_PULLS: &str = include_str!("../../test/stand-in/my-pulls.json");
 const MY_PULLS_DONE: &str = include_str!("../../test/stand-in/my-pulls-done.json");
 const REVIEW_PULLS: &str = include_str!("../../test/stand-in/review-pulls.json");
 const MY_ISSUES: &str = include_str!("../../test/stand-in/my-issues.json");
+const SEARCH_PULLS: &str = include_str!("../../test/stand-in/search-pulls.json");
+const SEARCH_ISSUES: &str = include_str!("../../test/stand-in/search-issues.json");
+const JOB_LOG: &str = include_str!("../../test/stand-in/job-log.txt");
 const NOTIFICATIONS: &str = include_str!("../../test/stand-in/notifications.json");
 const RATE_LIMIT: &str = include_str!("../../test/stand-in/rate-limit.json");
 const RATE_LIMITED: &str = include_str!("../../test/stand-in/rate-limited.json");
@@ -101,6 +104,21 @@ impl Canned {
             .iter()
             .map(|(args, _)| args.join(" "))
             .collect()
+    }
+
+    /// The answer of the stand-in files for a question about one item: `pulls/acme-api-231.json` (what the
+    /// script of the stand-in `gh` reads too).
+    fn item(call: &Call<'_>, folder: &str, ending: &str) -> Option<String> {
+        let body: serde_json::Value = serde_json::from_str(call.stdin?).ok()?;
+        let variables = &body["variables"];
+        let file = format!(
+            "{}/test/stand-in/{folder}/{}-{}-{}{ending}.json",
+            env!("CARGO_MANIFEST_DIR"),
+            variables["owner"].as_str()?,
+            variables["name"].as_str()?,
+            variables["number"].as_u64()?,
+        );
+        std::fs::read_to_string(file).ok()
     }
 
     fn operation(call: &Call<'_>) -> String {
@@ -169,6 +187,23 @@ impl Gh for Canned {
                 "MyPulls" => MY_PULLS,
                 "ReviewPulls" => REVIEW_PULLS,
                 "MyIssues" => MY_ISSUES,
+                "SearchPulls" => SEARCH_PULLS,
+                "SearchIssues" => SEARCH_ISSUES,
+                "PullDetail" | "IssueDetail" | "IssueLinks" => {
+                    let (folder, ending) = match operation.as_str() {
+                        "PullDetail" => ("pulls", ""),
+                        "IssueDetail" => ("issues", ""),
+                        _ => ("issues", ".links"),
+                    };
+                    return match Self::item(call, folder, ending) {
+                        Some(text) => ran(true, &text, ""),
+                        None => ran(
+                            true,
+                            r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}"#,
+                            "",
+                        ),
+                    };
+                }
                 other => {
                     return ran(
                         false,
@@ -181,6 +216,12 @@ impl Gh for Canned {
         }
         if args.starts_with(&["api", "rate_limit"]) {
             return ran(true, RATE_LIMIT, "");
+        }
+        if args.len() == 2 && args[0] == "api" && args[1].contains("/actions/jobs/") {
+            return ran(true, JOB_LOG, "");
+        }
+        if args.starts_with(&["repo", "view"]) {
+            return ran(true, "acme/api\n", "");
         }
         if args.len() >= 2 && args[0] == "api" && args[1].starts_with("notifications") {
             return ran(true, NOTIFICATIONS, "");
@@ -250,7 +291,7 @@ pub(crate) fn session_over(gh: &Arc<Canned>, in_bateri: bool, panes: &Arc<Panes>
     let setup = Setup {
         path: vec![stand_in_bin()],
         in_bateri,
-        folder: None,
+        folder: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
     };
     Arc::new(Session::new(
         Arc::clone(gh) as Arc<dyn Gh>,
@@ -579,7 +620,9 @@ fn gh_is_asked_only_to_read_and_never_for_a_key() {
             run == "--version"
                 || run == "api graphql --input -"
                 || run.starts_with("api notifications")
-                || run.starts_with("api rate_limit"),
+                || run.starts_with("api rate_limit")
+                || run.starts_with("repo view ")
+                || (run.starts_with("api repos/") && run.contains("/actions/jobs/")),
             "an argument list that is not a read: {run}"
         );
     }
@@ -604,4 +647,170 @@ fn a_check_that_ended_is_seen_where_the_list_is_asked_again() {
             .any(|node| node.words.contains("#88") && node.words.contains("checks passed"))
     })
     .unwrap_or_else(|why| panic!("#88 passed: {why:?}: {}", said(&page)));
+}
+
+/// Opens what is at the cursor (`on`) in the panel, and waits for what GitHub told of it (`ready`).
+fn open_panel(page: &mut Page, on: &str, ready: &str) {
+    cursor_on(page, on);
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says(ready))
+        .unwrap_or_else(|why| panic!("{ready:?}: {why:?}; the page says {}", said(page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn enter_opens_the_pull_request_beside_the_list_and_escape_closes_it() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(
+        &mut page,
+        "#231",
+        "Blocked: 1 check failing, 1 check running, changes requested",
+    );
+    // The list is still there, and the panel is a pull request whole: its head, its sections.
+    assert!(page.says("#96"), "{}", said(&page));
+    for words in [
+        "acme/api #231",
+        "ada",
+        "ada/rate-limits",
+        "CHECKS",
+        "1 failed",
+        "1 running",
+        "3 passed",
+        "1 skipped",
+        "test (linux)",
+        "deploy preview",
+        "REVIEW",
+        "deniz",
+        "Waiting for mert, api-reviewers",
+        "2 unresolved conversations",
+        "FILES",
+        "limits.rs",
+        "DESCRIPTION",
+        "CONVERSATION",
+        "Does the window reset on deploy?",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    for name in ["panel-close", "panel-github"] {
+        assert!(pressable(&page, name), "{name}: {}", said(&page));
+    }
+    assert_eq!(gh.times("PullDetail"), 1);
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("DESCRIPTION"))
+        .expect("the panel is closed");
+    assert!(page.says("#231"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_failed_check_unfolds_to_the_lines_around_its_error_and_folds_again() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.click("check:1").expect("the check is pressed");
+    page.wait_for(WITHIN, |page| page.says("left: Some(60)"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    let text = said(&page);
+    assert!(text.contains("Finished `test` profile"), "{text}");
+    assert!(!text.contains("Post job cleanup"), "{text}");
+    assert!(!text.contains("setup step"), "{text}");
+    assert!(!text.contains("2026-11-09T"), "{text}");
+    assert!(
+        gh.runs()
+            .iter()
+            .any(|run| run == "api repos/acme/api/actions/jobs/7000/logs"),
+        "{:?}",
+        gh.runs()
+    );
+    assert!(pressable(&page, "check-github:1"), "{text}");
+    page.click("check:1").expect("the check is pressed again");
+    page.wait_for(WITHIN, |page| !page.says("left: Some(60)"))
+        .expect("the log is folded");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_panel_follows_the_cursor_once_it_rests_and_asks_github_once_for_each() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.press("down").expect("down");
+    page.wait_for(WITHIN, |page| page.says("acme/web #96"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    assert!(
+        page.says("Conflicts with main must be resolved"),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(gh.times("PullDetail"), 2);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn where_the_pane_is_narrow_the_pull_request_has_it_and_j_and_k_go_to_the_next() {
+    let (_gh, _session, mut page) = open_lists(PANE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    assert!(!page.says("#96"), "the list is not drawn: {}", said(&page));
+    assert!(pressable(&page, "panel-close"), "{}", said(&page));
+    page.press("j").expect("j");
+    page.wait_for(WITHIN, |page| page.says("acme/web #96"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.press("k").expect("k");
+    page.wait_for(WITHIN, |page| page.says("acme/api #231"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("#96"))
+        .expect("the list is back");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_issue_has_its_facts_its_sub_issues_the_pull_request_that_closes_it_and_its_comments() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Count 304s in the usage numbers");
+    for words in [
+        "Labels",
+        "bug",
+        "Assignees",
+        "ada",
+        "Milestone",
+        "3.0",
+        "Sub-issue",
+        "Pull request",
+        "Add per-key rate limits to the public API",
+        "DESCRIPTION",
+        "COMMENTS",
+        "The CDN strips them on 304.",
+    ] {
+        assert!(page.says(words), "{words:?}: {}", said(&page));
+    }
+    assert_eq!(gh.times("IssueDetail"), 1);
+    assert_eq!(gh.times("IssueLinks"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_card_of_lists_finds_the_folders_repository_and_searches_github_by_typing() {
+    let (gh, _session, mut page) = open_lists(MID);
+    page.press("g").expect("g");
+    page.wait_for(WITHIN, |page| page.says("Pull requests in acme/api"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    assert!(page.says("Issues in acme/api"), "{}", said(&page));
+    // Typing words offers to search GitHub for them.
+    page.type_text("retry").expect("typed");
+    page.wait_for(WITHIN, |page| {
+        page.says("Search pull requests on GitHub for")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        page.says("Search: retry") && page.says("Results")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    assert_eq!(gh.times("SearchPulls"), 1);
+    // Escape goes back to the list it came from.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("Needs you"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
 }

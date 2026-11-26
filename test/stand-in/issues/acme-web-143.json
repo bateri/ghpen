@@ -1,0 +1,38 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_web_143",
+    "number": 143,
+    "title": "Show the reset time on the usage page",
+    "url": "https://github.com/acme/web/issues/143",
+    "body": "Short description of the problem.",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "web",
+       "color": "a2eeef"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

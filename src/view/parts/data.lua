@@ -2,6 +2,7 @@
 
 local kit = require("../lib/kit")
 local list = require("./list")
+local panel = require("./panel")
 
 local b, S, act = kit.b, kit.S, kit.act
 
@@ -41,7 +42,9 @@ function act.view(params, after)
 	-- undo a later one.
 	S.view_seq = (S.view_seq or 0) + 1
 	local seq = S.view_seq
-	kit.call("view", { list = S.list, filter = S.filter ~= "" and S.filter or nil, folds = folds(), seq = seq }, function(result, err)
+	local search = S.list == "search" and S.search ~= nil and { kind = S.search.kind, query = S.search.query } or nil
+	local asked = { list = S.list, filter = S.filter ~= "" and S.filter or nil, folds = folds(), seq = seq, search = search }
+	kit.call("view", asked, function(result, err)
 		if result and seq == S.view_seq then
 			apply(result)
 		elseif err then
@@ -60,12 +63,38 @@ function act.go(key)
 		return
 	end
 	S.list = key
+	S.search = nil
 	S.filter = ""
 	if act.field_clear ~= nil then
 		act.field_clear()
 	end
+	-- (What is open beside the list was a line of the list gone from.)
+	panel.close()
 	kit.call("remember_list", { list = key })
 	act.view({})
+end
+
+-- Goes to what GitHub finds for `query` (`kind`: `pulls` or `issues`): a list of its own, which Esc leaves
+-- for the list the person was on. `title` is what the head's button calls it.
+function act.search(kind, query, title)
+	if S.list ~= "search" then
+		S.back_list = S.list
+	end
+	S.search = { kind = kind, query = query, title = title or ("Search: " .. query) }
+	S.list = "search"
+	S.filter = ""
+	if act.field_clear ~= nil then
+		act.field_clear()
+	end
+	panel.close()
+	act.view({})
+end
+
+-- Leaves the search for the list the person came from.
+function act.leave_search()
+	if S.list == "search" then
+		act.go(S.back_list or "mine")
+	end
 end
 
 -- Asks GitHub for the lists again; the same for `Check again` and `Try again`.
@@ -74,12 +103,18 @@ function act.refresh()
 		return
 	end
 	S.refreshing = true
+	panel.refresh()
 	kit.call("refresh", {}, function(_, err)
 		if err then
 			S.refreshing = false
 		end
 		return true
 	end)
+end
+
+-- Keeps how wide what stands beside the list was left; nothing is waited for.
+function act.panel_width(width)
+	kit.call("panel_width", { width = width })
 end
 
 -- Signs in to `gh` in a pane of bateri.
@@ -117,6 +152,9 @@ function data.start()
 			return true
 		end
 		S.boot = boot
+		if boot.panel ~= nil and act.keep_width ~= nil then
+			act.keep_width(boot.panel)
+		end
 		if boot.list ~= nil and LISTS[boot.list] == true then
 			S.list = boot.list
 		end

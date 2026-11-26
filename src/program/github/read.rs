@@ -208,6 +208,21 @@ pub fn mine(data: &Value) -> Result<Mine, Problem> {
 }
 
 #[derive(Debug, Deserialize)]
+struct SearchData {
+    search: Search,
+}
+
+/// The pull requests a search found.
+///
+/// # Errors
+///
+/// GitHub told what is not read.
+pub fn found_pulls(data: &Value) -> Result<Vec<Pull>, Problem> {
+    let data: SearchData = from(data)?;
+    pulls_of(&data.search)
+}
+
+#[derive(Debug, Deserialize)]
 struct ReviewData {
     direct: Search,
     teams: Search,

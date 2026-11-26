@@ -14,6 +14,7 @@
 #                             STANDIN_AFTER seconds (8) have gone
 #   STANDIN_DELAY=<seconds>   each answer takes that long, as a real one does
 #   STANDIN_ISSUES=status     My issues have a status each
+#   STANDIN_REPO=<owner/name> what `gh repo view` says of the folder (acme/api); `none`: it is no repository
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 if [ "${STANDIN_GH-}" = "missing" ]; then
@@ -110,8 +111,20 @@ case "${1-} ${2-}" in
 	;;
 esac
 case "${1-}" in
+repo)
+	if [ "${STANDIN_REPO-acme/api}" = "none" ]; then
+		echo "no git remotes found" >&2
+		exit 1
+	fi
+	echo "${STANDIN_REPO-acme/api}"
+	exit 0
+	;;
 api)
 	case "${2-}" in
+	repos/*/actions/jobs/*/logs)
+		cat "$here/job-log.txt"
+		exit 0
+		;;
 	notifications | notifications\?*)
 		cat "$here/notifications.json"
 		exit 0

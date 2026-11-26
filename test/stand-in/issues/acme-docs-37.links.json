@@ -1,0 +1,14 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "subIssues": {
+     "nodes": []
+    },
+    "closedByPullRequestsReferences": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

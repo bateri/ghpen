@@ -1,0 +1,56 @@
+2026-11-09T10:00:01.0000000Z ##[group]Run actions/checkout@v4
+2026-11-09T10:00:01.0001234Z setup step 0
+2026-11-09T10:00:01.0002468Z setup step 1
+2026-11-09T10:00:01.0003702Z setup step 2
+2026-11-09T10:00:01.0004936Z setup step 3
+2026-11-09T10:00:01.0006170Z setup step 4
+2026-11-09T10:00:01.0007404Z setup step 5
+2026-11-09T10:00:01.0008638Z setup step 6
+2026-11-09T10:00:01.0009872Z setup step 7
+2026-11-09T10:00:01.0011106Z setup step 8
+2026-11-09T10:00:01.0012340Z setup step 9
+2026-11-09T10:00:01.0013574Z setup step 10
+2026-11-09T10:00:01.0014808Z setup step 11
+2026-11-09T10:00:01.0016042Z ##[endgroup]
+2026-11-09T10:00:01.0017276Z ##[group]Run cargo test --workspace
+2026-11-09T10:00:01.0018510Z    Compiling api v0.3.0 (/home/runner/work/api/api)
+2026-11-09T10:00:01.0019744Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 41.20s
+2026-11-09T10:00:01.0020978Z      Running unittests src/lib.rs (target/debug/deps/api-1f3a)
+2026-11-09T10:00:01.0022212Z running 14 tests
+2026-11-09T10:00:01.0023446Z test limits::window_slides ... ok
+2026-11-09T10:00:01.0024680Z test limits::retry_after ... FAILED
+2026-11-09T10:00:01.0025914Z 
+2026-11-09T10:00:01.0027148Z failures:
+2026-11-09T10:00:01.0028382Z 
+2026-11-09T10:00:01.0029616Z ---- limits::retry_after stdout ----
+2026-11-09T10:00:01.0030850Z [31mthread 'limits::retry_after' panicked at src/api/limits.rs:118:9:[0m
+2026-11-09T10:00:01.0032084Z assertion `left == right` failed
+2026-11-09T10:00:01.0033318Z   left: Some(60)
+2026-11-09T10:00:01.0034552Z  right: Some(59)
+2026-11-09T10:00:01.0035786Z test result: FAILED. 13 passed; 1 failed; 0 ignored
+2026-11-09T10:00:01.0037020Z ##[error]Process completed with exit code 101.
+2026-11-09T10:00:01.0038254Z ##[endgroup]
+2026-11-09T10:00:01.0039488Z Post job cleanup step 0
+2026-11-09T10:00:01.0040722Z Post job cleanup step 1
+2026-11-09T10:00:01.0041956Z Post job cleanup step 2
+2026-11-09T10:00:01.0043190Z Post job cleanup step 3
+2026-11-09T10:00:01.0044424Z Post job cleanup step 4
+2026-11-09T10:00:01.0045658Z Post job cleanup step 5
+2026-11-09T10:00:01.0046892Z Post job cleanup step 6
+2026-11-09T10:00:01.0048126Z Post job cleanup step 7
+2026-11-09T10:00:01.0049360Z Post job cleanup step 8
+2026-11-09T10:00:01.0050594Z Post job cleanup step 9
+2026-11-09T10:00:01.0051828Z Post job cleanup step 10
+2026-11-09T10:00:01.0053062Z Post job cleanup step 11
+2026-11-09T10:00:01.0054296Z Post job cleanup step 12
+2026-11-09T10:00:01.0055530Z Post job cleanup step 13
+2026-11-09T10:00:01.0056764Z Post job cleanup step 14
+2026-11-09T10:00:01.0057998Z Post job cleanup step 15
+2026-11-09T10:00:01.0059232Z Post job cleanup step 16
+2026-11-09T10:00:01.0060466Z Post job cleanup step 17
+2026-11-09T10:00:01.0061700Z Post job cleanup step 18
+2026-11-09T10:00:01.0062934Z Post job cleanup step 19
+2026-11-09T10:00:01.0064168Z Post job cleanup step 20
+2026-11-09T10:00:01.0065402Z Post job cleanup step 21
+2026-11-09T10:00:01.0066636Z Post job cleanup step 22
+2026-11-09T10:00:01.0067870Z Post job cleanup step 23

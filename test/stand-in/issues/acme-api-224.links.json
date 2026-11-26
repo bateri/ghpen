@@ -1,0 +1,35 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "subIssues": {
+     "nodes": [
+      {
+       "number": 225,
+       "title": "Count 304s in the usage numbers",
+       "closed": false
+      },
+      {
+       "number": 219,
+       "title": "Send Retry-After on 429",
+       "closed": true
+      }
+     ]
+    },
+    "closedByPullRequestsReferences": {
+     "nodes": [
+      {
+       "number": 231,
+       "title": "Add per-key rate limits to the public API",
+       "state": "OPEN",
+       "isDraft": false,
+       "repository": {
+        "nameWithOwner": "acme/api"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

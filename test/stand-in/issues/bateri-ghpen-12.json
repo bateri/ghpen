@@ -1,0 +1,33 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_bateri_ghpen_12",
+    "number": 12,
+    "title": "Remember the last list between runs",
+    "url": "https://github.com/bateri/ghpen/issues/12",
+    "body": "Short description of the problem.",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": []
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

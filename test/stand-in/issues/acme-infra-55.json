@@ -1,0 +1,38 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_infra_55",
+    "number": 55,
+    "title": "Archive build logs older than a year",
+    "url": "https://github.com/acme/infra/issues/55",
+    "body": "Short description of the problem.",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "infra",
+       "color": "5319e7"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": null,
+    "status": null,
+    "comments": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

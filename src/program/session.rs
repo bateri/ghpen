@@ -11,10 +11,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::github::exec::Gh;
+use crate::github::log;
 use crate::github::read::{self, Mine, Reviewing};
 use crate::github::{Client, Problem, queries};
+use crate::model::detail::{IssueDetail, PullDetail};
 use crate::model::issue::Issue;
 use crate::model::note::Note;
+use crate::model::pull::Pull;
 use crate::model::time;
 use crate::state::Paths;
 use crate::work::Setup;
@@ -57,6 +60,42 @@ impl List {
             Self::Issues => "issues",
         }
     }
+}
+
+/// What a GitHub search looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Pulls,
+    Issues,
+}
+
+impl Kind {
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "pulls" => Some(Self::Pulls),
+            "issues" => Some(Self::Issues),
+            _ => None,
+        }
+    }
+}
+
+/// What a search found.
+#[derive(Debug, Clone)]
+pub enum Found {
+    Pulls(Vec<Pull>),
+    Issues(Vec<Issue>),
+}
+
+/// The search the page last asked for: its words, what it found, and why it did not.
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub kind: Kind,
+    pub query: String,
+    pub data: Option<Found>,
+    pub error: Option<String>,
+    pub loading: bool,
+    pub at_epoch: Option<u64>,
 }
 
 /// Whether `gh` is there and signed in.
@@ -104,6 +143,8 @@ pub struct State {
     pub reviews: Slot<Reviewing>,
     pub issues: Slot<Vec<Issue>>,
     pub inbox: Slot<Vec<Note>>,
+    /// The search the page last asked for.
+    pub search: Option<Search>,
     /// GitHub asked to wait: until when (seconds since the epoch), where it said.
     pub paused: Option<Option<u64>>,
     /// The list the page last asked for.
@@ -264,6 +305,37 @@ impl Session {
         }
     }
 
+    /// The page looks at the search `query` for `kind`: it is asked for where it is not held.
+    pub fn want_search(&self, kind: Kind, query: &str) {
+        let ask = {
+            let mut state = self.state();
+            let same = state
+                .search
+                .as_ref()
+                .is_some_and(|search| search.kind == kind && search.query == query);
+            if !same {
+                state.search = Some(Search {
+                    kind,
+                    query: query.to_owned(),
+                    data: None,
+                    error: None,
+                    loading: false,
+                    at_epoch: None,
+                });
+                state.generation += 1;
+            }
+            let ready = state.link == Some(Link::Ready) && state.paused.is_none();
+            let open = state
+                .search
+                .as_ref()
+                .is_some_and(|s| s.data.is_none() && s.error.is_none() && !s.loading);
+            ready && open
+        };
+        if ask {
+            fetch_search(&self.shared, kind, query.to_owned());
+        }
+    }
+
     /// `⌘R`: everything the person looks at is asked again, and a failure is tried again.
     pub fn refresh(&self) {
         let shared = &self.shared;
@@ -273,6 +345,10 @@ impl Session {
                 clear_error(&mut state, list);
             }
             state.paused = None;
+            if let Some(search) = state.search.as_mut() {
+                search.data = None;
+                search.error = None;
+            }
             state.generation += 1;
             state.link.clone()
         };
@@ -285,6 +361,65 @@ impl Session {
                 let _ = std::thread::Builder::new()
                     .name("ghpen-connect".to_owned())
                     .spawn(move || connect(&shared));
+            }
+        }
+    }
+
+    /// The pull request `number` of `repo` in full. What GitHub says that changes what the lists show
+    /// (not signed in, asked to wait) is taken as the lists take it.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn pull(&self, repo: &str, number: u64) -> Result<PullDetail, String> {
+        let answer = self.shared.client.pull(repo, number, &|| false);
+        self.noted(answer)
+    }
+
+    /// The issue `number` of `repo` in full.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn issue(&self, repo: &str, number: u64) -> Result<IssueDetail, String> {
+        let answer = self.shared.client.issue(repo, number, &|| false);
+        self.noted(answer)
+    }
+
+    /// The part of the log of the job `job` of `repo` that says what went wrong.
+    ///
+    /// # Errors
+    ///
+    /// The words that say why not.
+    pub fn failure_log(&self, repo: &str, job: u64) -> Result<log::Excerpt, String> {
+        let answer = self
+            .shared
+            .client
+            .job_log(repo, job, log::READ_MOST, &|| false);
+        self.noted(answer.map(|text| log::excerpt(&text)))
+    }
+
+    /// The repository of the folder the pen was opened in, where it is one of GitHub's.
+    #[must_use]
+    pub fn folder_repo(&self) -> Option<String> {
+        let folder = self.shared.setup.folder.as_deref()?;
+        self.shared.client.repo_of(folder, &|| false)
+    }
+
+    /// What came of asking GitHub, as words; and what it says of the link is kept for the lists.
+    fn noted<T>(&self, answer: Result<T, Problem>) -> Result<T, String> {
+        match answer {
+            Ok(value) => Ok(value),
+            Err(problem) => {
+                let words = problem.words();
+                {
+                    let mut state = self.state();
+                    if keep_link(&mut state, problem) {
+                        state.generation += 1;
+                    }
+                }
+                self.shared.changed.notify_all();
+                Err(words)
             }
         }
     }
@@ -335,6 +470,105 @@ impl Session {
             .map(drop)
             .map_err(|why| format!("the sign-in cannot be waited for: {why}"))
     }
+}
+
+/// What GitHub said of the link (not there, not signed in, asked to wait) is kept; whether it was
+/// something to keep.
+fn keep_link(state: &mut State, problem: Problem) -> bool {
+    match problem {
+        Problem::Missing => state.link = Some(Link::Missing),
+        Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
+        Problem::RateLimited { until } => state.paused = Some(until),
+        Problem::Failed(_) => return false,
+    }
+    true
+}
+
+fn fetch_search(shared: &Arc<Shared>, kind: Kind, query: String) {
+    {
+        let mut state = lock(&shared.state);
+        let Some(search) = state.search.as_mut() else {
+            return;
+        };
+        search.loading = true;
+        state.generation += 1;
+    }
+    shared.changed.notify_all();
+    let work = Arc::clone(shared);
+    let asked = query.clone();
+    let spawned = std::thread::Builder::new()
+        .name("ghpen-search".to_owned())
+        .spawn(move || {
+            let answer = search(&work, kind, &asked);
+            settle_search(&work, kind, &asked, answer);
+        });
+    if spawned.is_err() {
+        settle_search(
+            shared,
+            kind,
+            &query,
+            Err(Problem::Failed(
+                "a thread for asking GitHub could not be made".to_owned(),
+            )),
+        );
+    }
+}
+
+fn search(shared: &Shared, kind: Kind, query: &str) -> Result<Found, Problem> {
+    let client = &shared.client;
+    match kind {
+        Kind::Pulls => {
+            let variables = json!({ "query": queries::search::pulls(query) });
+            let data =
+                client.graphql("SearchPulls", &queries::search_pulls(), &variables, &|| {
+                    false
+                })?;
+            read::found_pulls(&data).map(Found::Pulls)
+        }
+        Kind::Issues => {
+            let variables = json!({ "query": queries::search::issues(query) });
+            let data =
+                client.graphql("SearchIssues", queries::SEARCH_ISSUES, &variables, &|| {
+                    false
+                })?;
+            read::issues(&data).map(Found::Issues)
+        }
+    }
+}
+
+fn settle_search(shared: &Shared, kind: Kind, query: &str, answer: Result<Found, Problem>) {
+    let epoch = (shared.clock)();
+    {
+        let mut state = lock(&shared.state);
+        // (The person has gone on to other words: what came is not for them.)
+        let current = state
+            .search
+            .as_ref()
+            .is_some_and(|search| search.kind == kind && search.query == query);
+        if current {
+            match answer {
+                Ok(found) => {
+                    if let Some(search) = state.search.as_mut() {
+                        search.loading = false;
+                        search.error = None;
+                        search.data = Some(found);
+                        search.at_epoch = Some(epoch);
+                    }
+                }
+                Err(problem) => {
+                    let words = problem.words();
+                    let kept = keep_link(&mut state, problem);
+                    let ready = state.paused.is_none() && state.link == Some(Link::Ready);
+                    if let Some(search) = state.search.as_mut() {
+                        search.loading = false;
+                        search.error = (ready || !kept).then_some(words);
+                    }
+                }
+            }
+        }
+        state.generation += 1;
+    }
+    shared.changed.notify_all();
 }
 
 fn slot_wants(state: &State, list: List) -> (bool, bool) {

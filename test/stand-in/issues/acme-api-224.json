@@ -1,0 +1,59 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_api_224",
+    "number": 224,
+    "title": "Rate limit headers are missing on 304",
+    "url": "https://github.com/acme/api/issues/224",
+    "body": "A 304 from the API has no rate limit headers. Clients that cache see no limit and keep going until a 429.\n\n- `X-RateLimit-Remaining` on every answer, 304 too",
+    "closed": false,
+    "createdAt": "2026-11-06T09:00:00Z",
+    "author": {
+     "login": "mert"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "bug",
+       "color": "d73a4a"
+      },
+      {
+       "name": "api",
+       "color": "0075ca"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": {
+     "title": "3.0"
+    },
+    "status": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "lena"
+       },
+       "createdAt": "2026-11-07T09:00:00Z",
+       "body": "The CDN strips them on 304. It has to be set in the edge rule too."
+      },
+      {
+       "author": {
+        "login": "mert"
+       },
+       "createdAt": "2026-11-08T09:00:00Z",
+       "body": "Agreed, both places."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

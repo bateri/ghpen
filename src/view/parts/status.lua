@@ -6,6 +6,7 @@ local kit = require("../lib/kit")
 local commands = require("./commands")
 local head = require("./head")
 local list = require("./list")
+local panel = require("./panel")
 
 local b, u, S, act = kit.b, kit.u, kit.S, kit.act
 
@@ -102,6 +103,21 @@ function status.view()
 		start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
 		start[#start + 1] = { key = "open", words = hint({ "open" }, "open"), priority = 7 }
 		start[#start + 1] = { key = "clear", words = hint({ "back" }, "clear"), priority = 6 }
+		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
+		return line({ start = start, finish = status.finish() })
+	end
+	if panel.is_open() then
+		-- A pull request or an issue is open: where it has the pane the arrows read it and j and k go on
+		-- to the next; beside the list the arrows move the list, and Tab goes into the panel.
+		local what = panel.info().kind == "pull" and "pull request" or "issue"
+		if S.covered then
+			start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "scroll"), priority = 8 }
+			start[#start + 1] = { key = "next", words = keyed({ "j", "k" }, "next " .. what), priority = 7 }
+		else
+			start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "move"), priority = 8 }
+			start[#start + 1] = { key = "into", words = keyed({ "tab" }, u:target() == nil and "into the " .. what or "next"), priority = 7 }
+			start[#start + 1] = { key = "read", words = keyed({ "space" }, "scroll"), priority = 6 }
+		end
 		start[#start + 1] = { key = "refresh", words = hint({ "refresh" }, "refresh"), priority = 3 }
 		return line({ start = start, finish = status.finish() })
 	end

@@ -2,6 +2,7 @@
 //! the shortest names of the repositories, the dates. Plain Rust values in and out; nothing here knows
 //! the page, GitHub's wire or `gh`.
 
+pub mod detail;
 pub mod groups;
 pub mod issue;
 pub mod names;

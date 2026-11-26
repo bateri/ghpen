@@ -23,6 +23,14 @@ fn group<T>(key: &str, name: &str, rows: Vec<T>, folded: bool) -> Option<Group<T
     })
 }
 
+/// What a search found: one group, in the order GitHub gave.
+#[must_use]
+pub fn found<T>(rows: Vec<T>) -> Vec<Group<T>> {
+    group("search:results", "Results", rows, false)
+        .into_iter()
+        .collect()
+}
+
 /// My pull requests: Needs you, Ready to merge, In review, Draft, and Merged and Closed folded.
 #[must_use]
 pub fn mine(pulls: &[Pull]) -> Vec<Group<Pull>> {

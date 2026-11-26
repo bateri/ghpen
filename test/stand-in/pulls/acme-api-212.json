@@ -1,0 +1,59 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_api_212",
+    "number": 212,
+    "title": "Duplicate of the rate limit work",
+    "url": "https://github.com/acme/api/pull/212",
+    "body": "Small change. See the title.",
+    "isDraft": false,
+    "state": "CLOSED",
+    "mergeable": "UNKNOWN",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": null,
+    "headRefName": "ada/pr-212",
+    "baseRefName": "main",
+    "additions": 13,
+    "deletions": 2,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": null,
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/main.rs",
+       "additions": 10,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "README.md",
+       "additions": 3,
+       "deletions": 0,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    }
+   }
+  }
+ }
+}

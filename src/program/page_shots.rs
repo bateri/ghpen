@@ -54,6 +54,13 @@ fn without(mode: Mode, size: (f32, f32), fonts: &Fonts, ready: &str) -> Result<P
     Ok(page)
 }
 
+/// Opens what is at the cursor in the panel and waits for what GitHub told of it.
+fn opened(page: &mut Page, ready: &str) -> Result<(), Error> {
+    page.press("enter")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says(ready))?;
+    page.advance(0.4)
+}
+
 #[test]
 #[ignore = "shots: draws the page in the fonts of this machine into docs/; make shots"]
 fn the_pictures_of_the_docs() -> Result<(), Error> {
@@ -70,6 +77,59 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Dark, "narrow-prs.png");
     let page = lists((1400.0, 800.0), &fonts)?;
     save(&page, &fonts, Palette::Dark, "tabs-prs.png");
+
+    // A pull request beside the list, its failed check unfolded to the lines of its log; the same in the
+    // colours of a light terminal; in the band where the head has the button of lists; and in a pane too
+    // narrow for both, where it has the pane.
+    let mut page = lists(BIG, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    page.click("check:1")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("left: Some(60)")
+    })?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "pull-panel.png");
+    save(&page, &fonts, Palette::Light, "light-pull-panel.png");
+    let mut page = lists(MID, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    save(&page, &fonts, Palette::Dark, "mid-pr.png");
+    let mut page = lists(PANE, &fonts)?;
+    opened(&mut page, "Blocked: 1 check failing")?;
+    save(&page, &fonts, Palette::Dark, "narrow-pr.png");
+
+    // One of the person's own that is ready to merge: the conversation, and no check to look at.
+    let mut page = lists(BIG, &fonts)?;
+    for _ in 0..4 {
+        page.press("j")?;
+    }
+    opened(&mut page, "Ready to merge")?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "own-panel.png");
+
+    // A review asked of the person.
+    let mut page = lists(BIG, &fonts)?;
+    page.press("2")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Stream the audit log export")
+    })?;
+    opened(&mut page, "REVIEW")?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "reviews-panel.png");
+
+    // An issue, and the card of lists with the folder's repository.
+    let mut page = lists(BIG, &fonts)?;
+    page.press("4")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("#224"))?;
+    opened(&mut page, "Count 304s in the usage numbers")?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "issue-panel.png");
+    page.press("escape")?;
+    page.press("g")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Pull requests in acme/api")
+    })?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "more-card.png");
 
     // The two Connect screens.
     let page = without(Mode::Missing, BIG, &fonts, "Install GitHub CLI")?;

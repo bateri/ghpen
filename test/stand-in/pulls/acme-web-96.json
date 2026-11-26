@@ -1,0 +1,105 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_acme_web_96",
+    "number": 96,
+    "title": "Move the settings page to the new router",
+    "url": "https://github.com/acme/web/pull/96",
+    "body": "Moves the settings page to the new router.",
+    "isDraft": false,
+    "state": "OPEN",
+    "mergeable": "CONFLICTING",
+    "mergeStateStatus": "DIRTY",
+    "reviewDecision": "APPROVED",
+    "headRefName": "ada/pr-96",
+    "baseRefName": "main",
+    "additions": 86,
+    "deletions": 61,
+    "viewerDidAuthor": true,
+    "author": {
+     "login": "ada"
+    },
+    "reviewRequests": {
+     "nodes": []
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "state": "APPROVED",
+       "author": {
+        "login": "kofi-dev"
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "statusCheckRollup": {
+     "state": "SUCCESS",
+     "contexts": {
+      "nodes": [
+       {
+        "__typename": "CheckRun",
+        "name": "test (linux)",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7000,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7000"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7001,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7001"
+       },
+       {
+        "__typename": "CheckRun",
+        "name": "build",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+        "databaseId": 7002,
+        "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/7002"
+       }
+      ]
+     }
+    },
+    "files": {
+     "totalCount": 2,
+     "nodes": [
+      {
+       "path": "src/settings/page.tsx",
+       "additions": 80,
+       "deletions": 60,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/router.tsx",
+       "additions": 6,
+       "deletions": 1,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": [
+      {
+       "author": {
+        "login": "kofi-dev"
+       },
+       "createdAt": "2026-11-07T12:00:00Z",
+       "state": "APPROVED",
+       "body": ""
+      }
+     ]
+    }
+   }
+  }
+ }
+}

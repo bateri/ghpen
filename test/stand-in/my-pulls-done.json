@@ -51,6 +51,12 @@
         },
         {
          "__typename": "CheckRun",
+         "name": "typecheck",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
          "name": "docs",
          "status": "COMPLETED",
          "conclusion": "SKIPPED"

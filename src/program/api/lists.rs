@@ -14,7 +14,7 @@ use crate::model::names::short_names;
 use crate::model::note::Note;
 use crate::model::pull::{Checks, Pull, State as PullState};
 use crate::model::time::short_date;
-use crate::session::{Link, List, Session, State};
+use crate::session::{Found, Link, List, Session, State};
 
 #[derive(Serialize)]
 pub struct LabelMessage {
@@ -322,6 +322,61 @@ pub fn snapshot(
         total,
         matched,
         count,
+        updated,
+        generation: state.generation,
+    }
+}
+
+/// What the page is shown of the search held: its results as one group (the filter and the folds
+/// apply as they do to a list), or how it stands where they have not come.
+pub fn search_snapshot(
+    session: &Session,
+    filter: &str,
+    folds: &HashMap<String, bool>,
+    seq: Option<u64>,
+) -> Snapshot {
+    let state = session.state();
+    let held = state
+        .search
+        .as_ref()
+        .is_some_and(|search| search.data.is_some());
+    let (error, at) = state.search.as_ref().map_or((None, None), |search| {
+        (search.error.clone(), search.at_epoch)
+    });
+    let (phase, error, _, updated) = slot_view(&state, &held, &error, false, at);
+    let until = match (phase, state.paused) {
+        ("paused", Some(until)) => until,
+        _ => None,
+    };
+    let (groups, total, matched) = match state
+        .search
+        .as_ref()
+        .and_then(|search| search.data.as_ref())
+    {
+        Some(Found::Pulls(pulls)) => {
+            let short = short_names(pulls.iter().map(|pull| pull.repo.as_str()));
+            messages(&groups::found(pulls.clone()), filter, folds, |pull| {
+                pull_row(pull, &short)
+            })
+        }
+        Some(Found::Issues(issues)) => {
+            let short = short_names(issues.iter().map(|issue| issue.repo.as_str()));
+            messages(&groups::found(issues.clone()), filter, folds, |issue| {
+                issue_row(issue, &short)
+            })
+        }
+        None => (Vec::new(), 0, 0),
+    };
+    Snapshot {
+        list: "search",
+        seq,
+        phase,
+        error,
+        until,
+        groups,
+        total,
+        matched,
+        count: total,
         updated,
         generation: state.generation,
     }

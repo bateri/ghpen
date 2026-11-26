@@ -150,6 +150,12 @@
         },
         {
          "__typename": "CheckRun",
+         "name": "typecheck",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
          "name": "docs",
          "status": "COMPLETED",
          "conclusion": "SKIPPED"
@@ -311,6 +317,12 @@
         {
          "__typename": "CheckRun",
          "name": "build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "typecheck",
          "status": "COMPLETED",
          "conclusion": "SUCCESS"
         },

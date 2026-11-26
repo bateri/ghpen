@@ -1,0 +1,592 @@
+//! A pull request and an issue in full, for the panel beside the list: their questions and how GitHub's
+//! answers are read. What a list carries is in `read.rs`; this is what the lists leave out (the
+//! checks by name, the people and their reviews, the files, the words and the conversation).
+
+use serde_json::{Value, json};
+
+use super::{Client, Problem, validate};
+use crate::model::detail::{
+    BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, ENTRIES_MOST, Entry, FILES_MOST,
+    FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related, ReviewDetail, cut,
+    merge_line,
+};
+
+const PULL: &str = "query PullDetail($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { id number title url body isDraft state \
+mergeable mergeStateStatus reviewDecision headRefName baseRefName additions deletions viewerDidAuthor \
+author { login } \
+reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } } \
+latestReviews(first: 20) { nodes { state author { login } } } \
+reviewThreads(first: 100) { nodes { isResolved } } \
+statusCheckRollup { state contexts(first: 100) { nodes { __typename \
+... on CheckRun { name status conclusion databaseId detailsUrl } \
+... on StatusContext { context state description targetUrl } } } } \
+files(first: 100) { totalCount nodes { path additions deletions changeType } } \
+comments(first: 30) { nodes { author { login } createdAt body } } \
+reviews(first: 30) { nodes { author { login } createdAt state body } } } } }";
+
+const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
+author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
+milestone { title } status { name } \
+comments(first: 30) { nodes { author { login } createdAt body } } } } }";
+
+const LINKS: &str = "query IssueLinks($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { issue(number: $number) { \
+subIssues(first: 10) { nodes { number title closed repository { nameWithOwner } } } \
+closedByPullRequestsReferences(first: 5, includeClosedPrs: true) { nodes { number title state isDraft \
+repository { nameWithOwner } } } } } }";
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn nodes<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value
+        .get(key)
+        .and_then(|inner| inner.get("nodes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|node| !node.is_null())
+}
+
+fn login(value: &Value) -> String {
+    value
+        .get("author")
+        .and_then(|author| author.get("login"))
+        .and_then(Value::as_str)
+        .unwrap_or("ghost")
+        .to_owned()
+}
+
+fn verdict(state: &str) -> Option<&'static str> {
+    match state {
+        "APPROVED" => Some("approved"),
+        "CHANGES_REQUESTED" => Some("changes"),
+        "COMMENTED" => Some("commented"),
+        "DISMISSED" => Some("dismissed"),
+        _ => None,
+    }
+}
+
+fn checks_of(pull: &Value) -> ChecksDetail {
+    let mut checks = ChecksDetail::default();
+    let mut failed = Vec::new();
+    let mut running = Vec::new();
+    let Some(rollup) = pull
+        .get("statusCheckRollup")
+        .filter(|rollup| !rollup.is_null())
+    else {
+        return checks;
+    };
+    for context in nodes(rollup, "contexts").take(CHECKS_MOST) {
+        match text(context, "__typename") {
+            "CheckRun" => {
+                let name = text(context, "name").to_owned();
+                let job = context.get("databaseId").and_then(Value::as_u64);
+                let url = text(context, "detailsUrl").to_owned();
+                if text(context, "status") != "COMPLETED" {
+                    checks.running += 1;
+                    running.push(CheckRow {
+                        name,
+                        state: "run",
+                        job,
+                        url,
+                        says: String::new(),
+                    });
+                    continue;
+                }
+                match text(context, "conclusion") {
+                    "SUCCESS" => checks.passed += 1,
+                    "SKIPPED" | "NEUTRAL" => checks.skipped += 1,
+                    _ => {
+                        checks.failed += 1;
+                        failed.push(CheckRow {
+                            name,
+                            state: "fail",
+                            job,
+                            url,
+                            says: String::new(),
+                        });
+                    }
+                }
+            }
+            "StatusContext" => {
+                let name = text(context, "context").to_owned();
+                let url = text(context, "targetUrl").to_owned();
+                let says = cut(text(context, "description"), 200).0;
+                match text(context, "state") {
+                    "SUCCESS" => checks.passed += 1,
+                    "PENDING" | "EXPECTED" => {
+                        checks.running += 1;
+                        running.push(CheckRow {
+                            name,
+                            state: "run",
+                            job: None,
+                            url,
+                            says,
+                        });
+                    }
+                    _ => {
+                        checks.failed += 1;
+                        failed.push(CheckRow {
+                            name,
+                            state: "fail",
+                            job: None,
+                            url,
+                            says,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    failed.extend(running);
+    checks.rows = failed;
+    checks
+}
+
+fn review_of(pull: &Value) -> ReviewDetail {
+    let people: Vec<Person> = nodes(pull, "latestReviews")
+        .filter_map(|review| {
+            Some(Person {
+                login: login(review),
+                state: verdict(text(review, "state"))?,
+            })
+        })
+        .collect();
+    let waiting: Vec<String> = nodes(pull, "reviewRequests")
+        .filter_map(|request| {
+            let who = request.get("requestedReviewer")?;
+            let name = who.get("login").or_else(|| who.get("name"))?.as_str()?;
+            Some(name.to_owned())
+        })
+        .collect();
+    let unresolved = nodes(pull, "reviewThreads")
+        .filter(|thread| thread.get("isResolved").and_then(Value::as_bool) == Some(false))
+        .count();
+    let decision = match text(pull, "reviewDecision") {
+        "APPROVED" => Some("approved"),
+        "CHANGES_REQUESTED" => Some("changes"),
+        "REVIEW_REQUIRED" => Some("required"),
+        _ => None,
+    };
+    ReviewDetail {
+        decision,
+        people,
+        waiting,
+        unresolved,
+    }
+}
+
+fn entries(comments: Vec<Entry>, mut reviews: Vec<Entry>) -> Vec<Entry> {
+    let mut all = comments;
+    all.append(&mut reviews);
+    all.sort_by(|a, b| a.at.cmp(&b.at));
+    all.truncate(ENTRIES_MOST);
+    all
+}
+
+fn entry(kind: &'static str, node: &Value) -> Entry {
+    let (body, cut) = cut(text(node, "body"), COMMENT_MOST);
+    Entry {
+        kind,
+        author: login(node),
+        at: text(node, "createdAt").to_owned(),
+        state: (kind == "review").then(|| verdict(text(node, "state")).unwrap_or("commented")),
+        body,
+        cut,
+    }
+}
+
+fn files_of(pull: &Value) -> (Vec<FileRow>, u64) {
+    let files = pull.get("files");
+    let total = files
+        .and_then(|files| files.get("totalCount"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let rows = files
+        .map(|files| {
+            nodes(&json!({ "files": files }), "files")
+                .take(FILES_MOST)
+                .map(|file| FileRow {
+                    path: text(file, "path").to_owned(),
+                    status: text(file, "changeType").to_ascii_lowercase(),
+                    additions: file.get("additions").and_then(Value::as_u64).unwrap_or(0),
+                    deletions: file.get("deletions").and_then(Value::as_u64).unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (rows, total)
+}
+
+/// The pull request, read from `data` (the answer of `PullDetail`) as the page is told it.
+///
+/// # Errors
+///
+/// GitHub has no such pull request, or told it in a form this pen does not read.
+pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
+    let Some(pull) = data
+        .get("repository")
+        .and_then(|repository| repository.get("pullRequest"))
+        .filter(|pull| !pull.is_null())
+    else {
+        return Err(Problem::Failed(
+            "GitHub has no such pull request".to_owned(),
+        ));
+    };
+    let number = pull
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Problem::Failed("GitHub told a pull request with no number".to_owned()))?;
+    let draft = pull
+        .get("isDraft")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let state = text(pull, "state");
+    let checks = checks_of(pull);
+    let review = review_of(pull);
+    let base = text(pull, "baseRefName").to_owned();
+    let decision = Some(text(pull, "reviewDecision")).filter(|word| !word.is_empty());
+    let (merge, tone) = merge_line(&MergeFacts {
+        state,
+        draft,
+        conflicting: text(pull, "mergeable") == "CONFLICTING",
+        unknown: text(pull, "mergeable") == "UNKNOWN",
+        behind: text(pull, "mergeStateStatus") == "BEHIND",
+        checks: &checks,
+        decision,
+        base: &base,
+    });
+    let (body, body_cut) = cut(text(pull, "body"), BODY_MOST);
+    let (files, files_total) = files_of(pull);
+    let comments: Vec<Entry> = nodes(pull, "comments")
+        .map(|node| entry("comment", node))
+        .collect();
+    let reviews: Vec<Entry> = nodes(pull, "reviews")
+        .map(|node| entry("review", node))
+        // (A review with no words and no verdict to tell is only its comments, which are told.)
+        .filter(|each| !each.body.trim().is_empty() || each.state != Some("commented"))
+        .collect();
+    Ok(PullDetail {
+        node_id: text(pull, "id").to_owned(),
+        id: format!("{repo}#{number}"),
+        repo: repo.to_owned(),
+        number,
+        title: text(pull, "title").to_owned(),
+        url: text(pull, "url").to_owned(),
+        state: match (state, draft) {
+            ("MERGED", _) => "merged",
+            ("CLOSED", _) => "closed",
+            (_, true) => "draft",
+            _ => "open",
+        },
+        author: login(pull),
+        head: text(pull, "headRefName").to_owned(),
+        base,
+        mine: pull
+            .get("viewerDidAuthor")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        merge,
+        tone,
+        checks,
+        review,
+        files,
+        files_total,
+        additions: pull.get("additions").and_then(Value::as_u64).unwrap_or(0),
+        deletions: pull.get("deletions").and_then(Value::as_u64).unwrap_or(0),
+        body,
+        body_cut,
+        conversation: entries(comments, reviews),
+    })
+}
+
+/// The issue, read from `data` (the answer of `IssueDetail`).
+///
+/// # Errors
+///
+/// GitHub has no such issue, or told it in a form this pen does not read.
+pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
+    let Some(issue) = data
+        .get("repository")
+        .and_then(|repository| repository.get("issue"))
+        .filter(|issue| !issue.is_null())
+    else {
+        return Err(Problem::Failed("GitHub has no such issue".to_owned()));
+    };
+    let number = issue
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Problem::Failed("GitHub told an issue with no number".to_owned()))?;
+    let (body, body_cut) = cut(text(issue, "body"), BODY_MOST);
+    Ok(IssueDetail {
+        node_id: text(issue, "id").to_owned(),
+        id: format!("{repo}#{number}"),
+        repo: repo.to_owned(),
+        number,
+        title: text(issue, "title").to_owned(),
+        url: text(issue, "url").to_owned(),
+        state: if issue.get("closed").and_then(Value::as_bool) == Some(true) {
+            "closed"
+        } else {
+            "open"
+        },
+        author: login(issue),
+        created: text(issue, "createdAt").to_owned(),
+        labels: nodes(issue, "labels")
+            .map(|label| LabelRow {
+                name: text(label, "name").to_owned(),
+                color: text(label, "color").to_owned(),
+            })
+            .collect(),
+        assignees: nodes(issue, "assignees")
+            .map(|who| text(who, "login").to_owned())
+            .collect(),
+        status: issue
+            .get("status")
+            .and_then(|status| status.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        milestone: issue
+            .get("milestone")
+            .and_then(|milestone| milestone.get("title"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        body,
+        body_cut,
+        conversation: entries(
+            nodes(issue, "comments")
+                .map(|node| entry("comment", node))
+                .collect(),
+            Vec::new(),
+        ),
+        sub_issues: Vec::new(),
+        pulls: Vec::new(),
+    })
+}
+
+fn related(node: &Value, repo: &str) -> Option<Related> {
+    let number = node.get("number")?.as_u64()?;
+    let home = node
+        .get("repository")
+        .and_then(|home| home.get("nameWithOwner"))
+        .and_then(Value::as_str)
+        .unwrap_or(repo);
+    let state = match text(node, "state") {
+        "MERGED" => "merged",
+        "CLOSED" => "closed",
+        _ if node.get("closed").and_then(Value::as_bool) == Some(true) => "closed",
+        _ if node.get("isDraft").and_then(Value::as_bool) == Some(true) => "draft",
+        _ => "open",
+    };
+    Some(Related {
+        repo: home.to_owned(),
+        number,
+        title: text(node, "title").to_owned(),
+        state,
+    })
+}
+
+/// What `IssueLinks` told, put on `issue`: the issues under it and the pull requests that close it.
+pub fn read_links(issue: &mut IssueDetail, data: &Value) {
+    let Some(found) = data.get("repository").and_then(|home| home.get("issue")) else {
+        return;
+    };
+    let repo = issue.repo.clone();
+    issue.sub_issues = nodes(found, "subIssues")
+        .filter_map(|node| related(node, &repo))
+        .collect();
+    issue.pulls = nodes(found, "closedByPullRequestsReferences")
+        .filter_map(|node| related(node, &repo))
+        .collect();
+}
+
+impl Client {
+    /// The pull request `number` of `repo` (`owner/name`) in full.
+    ///
+    /// # Errors
+    ///
+    /// The arguments are not what GitHub's names are, or why GitHub did not say.
+    pub fn pull(
+        &self,
+        repo: &str,
+        number: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<PullDetail, Problem> {
+        let Some((owner, name)) = validate::repo(repo) else {
+            return Err(Problem::Failed("that is not a repository".to_owned()));
+        };
+        let data = self.graphql(
+            "PullDetail",
+            PULL,
+            &json!({ "owner": owner, "name": name, "number": number }),
+            stopped,
+        )?;
+        read_pull(&data, repo)
+    }
+
+    /// The issue `number` of `repo` in full.
+    ///
+    /// # Errors
+    ///
+    /// The arguments are not what GitHub's names are, or why GitHub did not say.
+    pub fn issue(
+        &self,
+        repo: &str,
+        number: u64,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<IssueDetail, Problem> {
+        let Some((owner, name)) = validate::repo(repo) else {
+            return Err(Problem::Failed("that is not a repository".to_owned()));
+        };
+        let data = self.graphql(
+            "IssueDetail",
+            ISSUE,
+            &json!({ "owner": owner, "name": name, "number": number }),
+            stopped,
+        )?;
+        let mut read = read_issue(&data, repo)?;
+        // (Which issues are under it and which pull requests close it is a part of the page that
+        // GitHub may not tell: asked on its own, and a failure of it leaves the rest as it is.)
+        let variables = json!({ "owner": owner, "name": name, "number": number });
+        if let Ok(links) = self.graphql("IssueLinks", LINKS, &variables, stopped) {
+            read_links(&mut read, &links);
+        }
+        Ok(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pull(extra: Value) -> Value {
+        let mut base = json!({ "repository": { "pullRequest": {
+            "id": "PR_1", "number": 231, "title": "Add limits", "url": "https://github.com/acme/api/pull/231",
+            "body": "Adds limits.", "isDraft": false, "state": "OPEN", "mergeable": "MERGEABLE",
+            "mergeStateStatus": "BLOCKED", "reviewDecision": "CHANGES_REQUESTED",
+            "headRefName": "ada/limits", "baseRefName": "main", "additions": 40, "deletions": 3,
+            "viewerDidAuthor": true, "author": { "login": "ada" },
+            "reviewRequests": { "nodes": [
+                { "requestedReviewer": { "__typename": "User", "login": "mert" } },
+                { "requestedReviewer": { "__typename": "Team", "name": "api-reviewers" } },
+                { "requestedReviewer": null } ] },
+            "latestReviews": { "nodes": [
+                { "state": "CHANGES_REQUESTED", "author": { "login": "deniz" } },
+                { "state": "APPROVED", "author": { "login": "lena" } },
+                { "state": "PENDING", "author": { "login": "x" } } ] },
+            "reviewThreads": { "nodes": [ { "isResolved": false }, { "isResolved": true } ] },
+            "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "test (linux)", "status": "COMPLETED", "conclusion": "FAILURE", "databaseId": 777, "detailsUrl": "https://github.com/acme/api/actions/runs/1/job/777" },
+                { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "databaseId": 778 },
+                { "__typename": "CheckRun", "name": "deploy preview", "status": "IN_PROGRESS", "conclusion": null, "databaseId": 779 },
+                { "__typename": "StatusContext", "context": "ci/legacy", "state": "FAILURE", "description": "Build broke", "targetUrl": "https://ci.example/1" } ] } },
+            "files": { "totalCount": 2, "nodes": [
+                { "path": "src/api/limits.rs", "additions": 38, "deletions": 3, "changeType": "MODIFIED" },
+                { "path": "src/api/new.rs", "additions": 2, "deletions": 0, "changeType": "ADDED" } ] },
+            "comments": { "nodes": [ { "author": { "login": "mert" }, "createdAt": "2026-11-05T10:00:00Z", "body": "Looks fine." } ] },
+            "reviews": { "nodes": [
+                { "author": { "login": "deniz" }, "createdAt": "2026-11-04T10:00:00Z", "state": "CHANGES_REQUESTED", "body": "Needs a test." },
+                { "author": { "login": "lena" }, "createdAt": "2026-11-06T10:00:00Z", "state": "COMMENTED", "body": "" } ] }
+        } } });
+        if let Some(object) = extra.as_object() {
+            for (key, value) in object {
+                base["repository"]["pullRequest"][key] = value.clone();
+            }
+        }
+        base
+    }
+
+    #[test]
+    fn a_pull_request_is_read_with_its_checks_people_files_and_conversation() {
+        let read = read_pull(&pull(json!({})), "acme/api").unwrap();
+        assert_eq!(read.id, "acme/api#231");
+        assert_eq!(read.state, "open");
+        assert!(read.mine);
+        assert_eq!(
+            read.merge,
+            "Blocked: 2 checks failing, 1 check running, changes requested"
+        );
+        assert_eq!(
+            (read.checks.failed, read.checks.running, read.checks.passed),
+            (2, 1, 1)
+        );
+        // The failed first, then the running; what passed is only counted.
+        let names: Vec<&str> = read
+            .checks
+            .rows
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect();
+        assert_eq!(names, ["test (linux)", "ci/legacy", "deploy preview"]);
+        assert_eq!(read.checks.rows[0].job, Some(777));
+        assert_eq!(read.checks.rows[1].says, "Build broke");
+        assert_eq!(read.review.decision, Some("changes"));
+        assert_eq!(read.review.people.len(), 2, "a pending review is not told");
+        assert_eq!(read.review.waiting, ["mert", "api-reviewers"]);
+        assert_eq!(read.review.unresolved, 1);
+        assert_eq!(read.files.len(), 2);
+        assert_eq!(read.files[1].status, "added");
+        // The conversation is in the order of time, and a review with nothing to say is left out.
+        let kinds: Vec<(&str, &str)> = read
+            .conversation
+            .iter()
+            .map(|each| (each.kind, each.author.as_str()))
+            .collect();
+        assert_eq!(kinds, [("review", "deniz"), ("comment", "mert")]);
+    }
+
+    #[test]
+    fn a_pull_request_with_no_checks_and_one_that_is_gone_are_read_or_refused() {
+        let plain = read_pull(&pull(json!({ "statusCheckRollup": null, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN" })), "acme/api").unwrap();
+        assert_eq!(plain.merge, "Ready to merge");
+        assert!(plain.checks.rows.is_empty());
+        let gone = json!({ "repository": { "pullRequest": null } });
+        assert!(matches!(
+            read_pull(&gone, "acme/api"),
+            Err(Problem::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn a_long_description_is_cut_and_says_so() {
+        let long = "x".repeat(BODY_MOST + 5);
+        let read = read_pull(&pull(json!({ "body": long })), "acme/api").unwrap();
+        assert!(read.body_cut);
+        assert_eq!(read.body.chars().count(), BODY_MOST);
+    }
+
+    #[test]
+    fn an_issue_is_read_with_its_labels_assignees_and_comments() {
+        let data = json!({ "repository": { "issue": {
+            "id": "I_1", "number": 224, "title": "Headers are missing", "url": "https://github.com/acme/api/issues/224",
+            "body": "On a 304.", "closed": false, "author": { "login": "kofi-dev" },
+            "labels": { "nodes": [ { "name": "bug", "color": "d73a4a" } ] },
+            "assignees": { "nodes": [ { "login": "ada" } ] },
+            "milestone": { "title": "v3" }, "status": null,
+            "comments": { "nodes": [ { "author": null, "createdAt": "2026-11-05T10:00:00Z", "body": "Same here." } ] }
+        } } });
+        let read = read_issue(&data, "acme/api").unwrap();
+        assert_eq!(read.state, "open");
+        assert_eq!(read.labels[0].name, "bug");
+        assert_eq!(read.assignees, ["ada"]);
+        assert_eq!(read.milestone.as_deref(), Some("v3"));
+        assert_eq!(read.conversation[0].author, "ghost");
+    }
+
+    #[test]
+    fn the_questions_are_one_line_and_name_their_operations() {
+        for (name, text) in [
+            ("PullDetail", PULL),
+            ("IssueDetail", ISSUE),
+            ("IssueLinks", LINKS),
+        ] {
+            assert!(text.starts_with(&format!("query {name}")));
+            assert!(!text.contains('\n'));
+        }
+    }
+}

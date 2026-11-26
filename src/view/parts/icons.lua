@@ -172,6 +172,22 @@ function icons.ring(color)
 	return canvas({ b.path():circle(7, 7, 3.6):stroke(1.5, color or "dim") }):no_shrink()
 end
 
+-- A conversation: a speech bubble, drawn small (a line of the panel's).
+function icons.comment(color)
+	return canvas({
+		b.path()
+			:move_to(3, 4.5)
+			:line_to(11, 4.5)
+			:line_to(11, 9.5)
+			:line_to(6.8, 9.5)
+			:line_to(4.2, 11.5)
+			:line_to(4.2, 9.5)
+			:line_to(3, 9.5)
+			:close()
+			:stroke(1.3, color or "dim"),
+	}):no_shrink()
+end
+
 -- The mark of a group of the inbox: a dot lit where it is the unread, a ring where it is the read.
 function icons.inbox(unread)
 	if unread then

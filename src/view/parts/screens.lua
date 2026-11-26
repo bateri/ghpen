@@ -165,6 +165,7 @@ local EMPTY = {
 	reviews = "Nobody is waiting for your review.",
 	inbox = "No notifications.",
 	issues = "No issues are assigned to you.",
+	search = "GitHub found nothing for these words.",
 }
 
 function screens.nothing(words)

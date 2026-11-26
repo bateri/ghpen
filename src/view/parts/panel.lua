@@ -1,0 +1,488 @@
+-- What stands beside the list (or has the pane, where there is no room for both): the pull request or the
+-- issue the cursor was on when it was opened. Its head, which is always there (what is done with it, what
+-- it is, how it stands), and under it a box that scrolls with what GitHub told of it. The program's
+-- `pull` and `issue` answers are what is drawn (`pull.lua`, `issue.lua`); this file asks for them, keeps
+-- them, and takes what the person does to the panel.
+
+local kit = require("../lib/kit")
+local commands = require("./commands")
+local icons = require("./icons")
+local issue = require("./issue")
+local list = require("./list")
+local pull = require("./pull")
+local words = require("./words")
+
+local b, u, S, SIZE, act = kit.b, kit.u, kit.S, kit.SIZE, kit.act
+
+local panel = {}
+
+-- The box that scrolls.
+local SCROLL = "panel-scroll"
+
+-- How long the cursor rests on a line before the panel follows it, seconds: a key held down the list does
+-- not ask GitHub about every line it passes.
+local FOLLOW = 0.18
+
+-- `open` is what is shown (`{ kind, id, repo, number, url, title, state }`); `kept` what GitHub told of
+-- each, by id (`{ status, detail, error, again }`); `asks` numbers the questions of each, so that an answer
+-- older than the last is not shown; `logs` the lines of a failed check's log, `folded` which are shown
+-- (both by `id:name`); `width` what the person sized it to; `moves` the cursor's moves when it was
+-- opened (a move after it is the person's, and the panel follows it); `want` the id the cursor has rested
+-- on since `want_at`; `updated` when the list last came, as it was seen.
+local P = { open = nil, kept = {}, asks = {}, logs = {}, folded = {}, width = nil, moves = 0, want = nil, want_at = 0, updated = nil }
+panel.state = P
+
+-- --- How wide it is -------------------------------------------------------------------------------
+
+-- The most it takes of a page `page` points wide: what leaves the list the room of its head at its
+-- narrowest (the tabs and the filter, or the list's button over the filter), past the edge between them;
+-- never less than the least.
+function panel.most(page)
+	local head = page >= SIZE.tabs_from and SIZE.tabbed_least or SIZE.stacked
+	return math.max(page - SIZE.edge - head, SIZE.side_least)
+end
+
+-- The room it takes beside the list, the page this wide: as wide as the person left it, or until they do a
+-- part of the page up to `side_most`; between the least (its four buttons are whole) and what leaves the
+-- list its head. A pane too narrow for both gives it the whole of the pane.
+function panel.width(page)
+	if page < SIZE.beside then
+		return page
+	end
+	local want = P.width or math.min(SIZE.side_most, page * SIZE.side_share)
+	return math.floor(math.min(math.max(want, SIZE.side_least), panel.most(page)) + 0.5)
+end
+
+-- Keeps the width the person sized it to.
+function panel.keep(width)
+	P.width = width
+end
+act.keep_width = panel.keep
+
+-- --- What is open ---------------------------------------------------------------------------------
+
+function panel.is_open()
+	return P.open ~= nil
+end
+
+function panel.id()
+	return P.open and P.open.id or nil
+end
+
+function panel.info()
+	return P.open
+end
+
+-- What GitHub told of what is open, once it has; the old answer stays while a new one is asked for.
+function panel.detail()
+	local entry = P.open and P.kept[P.open.id]
+	return entry ~= nil and entry.detail or nil
+end
+
+local KINDS = { pr = "pull", issue = "issue" }
+
+-- Whether a row of the list is a pull request or an issue: the panel tells of those.
+function panel.openable(row)
+	return row ~= nil and KINDS[row.kind] ~= nil and row.number ~= nil
+end
+
+local function ask(info)
+	local number = (P.asks[info.id] or 0) + 1
+	P.asks[info.id] = number
+	local entry = P.kept[info.id]
+	if entry == nil then
+		entry = { status = "loading" }
+		P.kept[info.id] = entry
+	else
+		entry.again = true
+	end
+	kit.call(info.kind, { repo = info.repo, number = info.number }, function(result, err)
+		if P.asks[info.id] ~= number then
+			return true
+		end
+		local held = P.kept[info.id]
+		held.again = false
+		if result ~= nil then
+			held.status, held.detail, held.error = "ready", result, nil
+		else
+			held.error = err ~= nil and (err.message or err.code) or "GitHub did not answer"
+			if held.detail == nil then
+				held.status = "failed"
+			end
+		end
+		return true
+	end)
+end
+
+-- Opens the pull request or the issue of `row` (a line of the list) in the panel. Whether it can be.
+function panel.show(row)
+	if not panel.openable(row) then
+		return false
+	end
+	local changed = P.open == nil or P.open.id ~= row.id
+	P.open = {
+		kind = KINDS[row.kind],
+		id = row.id,
+		repo = row.repo,
+		number = row.number,
+		url = row.url,
+		title = row.title,
+		state = row.state,
+	}
+	P.moves = list.moves()
+	P.want = nil
+	if changed then
+		kit.scroll_to(SCROLL, 0)
+	end
+	ask(P.open)
+	return true
+end
+
+function panel.close()
+	P.open = nil
+	P.want = nil
+end
+
+-- Asks again for what is open (the lists were asked for again).
+function panel.refresh()
+	if P.open ~= nil then
+		ask(P.open)
+	end
+end
+
+-- Before each render: the panel follows the cursor once it rests on another line, and asks again when
+-- the list has come anew.
+function panel.begin()
+	if P.open == nil then
+		P.want = nil
+		return
+	end
+	local updated = S.snap ~= nil and S.snap.updated or nil
+	if P.updated ~= nil and updated ~= P.updated then
+		ask(P.open)
+	end
+	P.updated = updated
+	local item = list.current()
+	local row = item ~= nil and item.kind == "row" and item.row or nil
+	if row == nil or row.id == P.open.id or not panel.openable(row) or list.moves() == P.moves then
+		P.want = nil
+		return
+	end
+	if P.want ~= row.id then
+		P.want, P.want_at = row.id, S.now
+	end
+	if S.now - P.want_at >= FOLLOW then
+		panel.show(row)
+	else
+		u:wake_at(P.want_at + FOLLOW)
+	end
+end
+
+-- The next (`way` 1) or the previous (-1) pull request or issue of the list, opened at once: where the
+-- panel has the pane, the list is not drawn, and these keys are the list's. Whether it moved.
+function panel.step(way)
+	if not list.step_row(way) then
+		return false
+	end
+	local item = list.current()
+	if item ~= nil and item.kind == "row" then
+		panel.show(item.row)
+	end
+	return true
+end
+
+-- --- Scrolling ------------------------------------------------------------------------------------
+
+function panel.scroll(way)
+	if P.open == nil then
+		return false
+	end
+	local extent = b.layout.scroll_extent(SCROLL)
+	local room = extent ~= nil and extent.view or 0
+	kit.scroll_to(SCROLL, (kit.offset(SCROLL) or 0) + way * math.max(room - 48, 48), true)
+	return true
+end
+
+function panel.scroll_by(points, to)
+	if P.open == nil then
+		return false
+	end
+	local extent = b.layout.scroll_extent(SCROLL)
+	local last = extent ~= nil and extent.max_offset or 0
+	local y = (kit.offset(SCROLL) or 0) + (points or 0)
+	if to == "top" then
+		y = 0
+	elseif to == "end" then
+		y = last
+	end
+	kit.scroll_to(SCROLL, math.min(math.max(y, 0), math.max(last, 0)), true)
+	return true
+end
+
+-- Takes the box to the conversation.
+function panel.to_conversation()
+	local at, box = b.layout.bounds("panel-conversation"), b.layout.bounds(SCROLL)
+	if at == nil or box == nil then
+		return false
+	end
+	kit.scroll_to(SCROLL, math.max((kit.offset(SCROLL) or 0) + at.y - box.y - 12, 0), true)
+	return true
+end
+
+-- A key the panel takes while the list has the keyboard: the space bar reads on. Where the panel has the
+-- pane (`covered`) the arrows and the page keys are its too. A reply, or nil.
+function panel.key(event, covered)
+	if P.open == nil then
+		return nil
+	end
+	local mods = event.mods or {}
+	if mods.command or mods.control or mods.alt then
+		return nil
+	end
+	if event.key == " " then
+		return panel.scroll(mods.shift and -1 or 1)
+	end
+	if not covered then
+		return nil
+	end
+	if event.key == "down" then
+		return panel.scroll_by(48)
+	elseif event.key == "up" then
+		return panel.scroll_by(-48)
+	elseif event.key == "page_down" then
+		return panel.scroll(1)
+	elseif event.key == "page_up" then
+		return panel.scroll(-1)
+	elseif event.key == "home" then
+		return panel.scroll_by(nil, "top")
+	elseif event.key == "end" then
+		return panel.scroll_by(nil, "end")
+	end
+	return nil
+end
+
+-- --- The checks ------------------------------------------------------------------------------------
+
+local function check_key(row)
+	return P.open.id .. ":" .. row.name
+end
+
+-- What the pull request part of the panel asks of the panel.
+local host = {
+	files_open = false,
+	label = function(id)
+		return commands.label(id)
+	end,
+	unfolded = function(row)
+		return P.folded[check_key(row)] == true
+	end,
+	log = function(row)
+		return P.logs[check_key(row)]
+	end,
+}
+
+-- A failed check unfolds to the lines of its log, or folds again.
+local function toggle_check(index)
+	local detail = panel.detail()
+	local row = detail ~= nil and detail.checks ~= nil and detail.checks.rows[index] or nil
+	if row == nil or row.job == nil then
+		return
+	end
+	local key = check_key(row)
+	P.folded[key] = not P.folded[key]
+	local held = P.logs[key]
+	if P.folded[key] and (held == nil or held.status == "failed") then
+		P.logs[key] = { status = "loading" }
+		kit.call("failure_log", { repo = P.open.repo, job = row.job }, function(result, err)
+			if result ~= nil then
+				P.logs[key] = { status = "ready", lines = result.lines, more = result.more }
+			else
+				P.logs[key] = { status = "failed", error = err ~= nil and err.message or "The log could not be read" }
+			end
+			return true
+		end)
+	end
+end
+
+-- Where the log of the first check that shows one is, on GitHub; nil where none is shown.
+function panel.log_url()
+	local detail = panel.detail()
+	if detail == nil or detail.checks == nil then
+		return nil
+	end
+	for _, row in detail.checks.rows do
+		if P.folded[check_key(row)] and row.url ~= nil and row.url ~= "" then
+			return row.url
+		end
+	end
+	return nil
+end
+
+-- --- Drawing ---------------------------------------------------------------------------------------
+
+-- The tone of the merge line: its mark and its colour.
+local TONES = {
+	ok = { icons.tick, "success" },
+	warn = { function() return icons.cross("warning") end, "warning" },
+	bad = { icons.cross, "error" },
+	dim = { icons.ring, "dim" },
+}
+
+local function merge_line(detail)
+	local tone = TONES[detail.tone] or TONES.dim
+	return b.div()
+		:row()
+		:items_center()
+		:gap(8)
+		:mt(14)
+		:no_shrink()
+		:child(tone[1]())
+		:child(b.text(detail.merge):color(tone[2]):wrap():min_w(0):grow(1))
+end
+
+-- The buttons at the head: what is done with it at the start of the line (Work on and Review are there
+-- where the page can do them), Open on GitHub and Close at the end.
+local function buttons(info, detail)
+	local row = b.div():row():items_center():gap(8):no_shrink()
+	if act.work_form ~= nil then
+		row:child(kit.button("panel-work", "Work on", {
+			primary = true,
+			suffix = commands.label("work"),
+			tip = "Start an agent on it, in a pane beside this one",
+		}))
+	end
+	if info.kind == "pull" and act.review_form ~= nil then
+		local mine = detail ~= nil and detail.mine == true
+		row:child(kit.button("panel-review", "Review", {
+			suffix = commands.label("review"),
+			disabled = mine,
+			tip = mine and "You opened this pull request" or "Say what you think of it",
+		}))
+	end
+	row:child(b.spacer())
+	row:child(kit.button("panel-github", "Open on GitHub", {
+		suffix = commands.label("link"),
+		tip = "Open it in your browser",
+	}))
+	row:child(kit.button("panel-close", "Close", { suffix = "Esc" }))
+	return row
+end
+
+local function top(info, entry, detail)
+	local box = b.div():col():no_shrink():pt(SIZE.head_top):px(SIZE.pad):pb(14)
+	box:child(buttons(info, detail))
+	local ref = b.div():row():items_center():gap(8):mt(14):no_shrink()
+	ref:child(b.text(info.repo .. " #" .. info.number):color("dim"):truncate():min_w(0))
+	ref:child(b.spacer())
+	ref:child(words.pill(info.kind, detail ~= nil and detail.state or info.state))
+	box:child(ref)
+	box:child(b.text(detail ~= nil and detail.title or info.title):text_size(16):weight(700):wrap():mt(6):no_shrink())
+	if detail ~= nil and info.kind == "pull" then
+		box:child(
+			b.div()
+				:row()
+				:gap(8)
+				:mt(6)
+				:no_shrink()
+				:child(b.text(detail.author):weight(700):no_shrink())
+				:child(b.text(detail.head .. " \u{2192} " .. detail.base):color("dim"):truncate():min_w(0))
+		)
+		box:child(merge_line(detail))
+	elseif detail ~= nil then
+		box:child(
+			b.div()
+				:row()
+				:gap(6)
+				:mt(6)
+				:mb(10)
+				:no_shrink()
+				:child(b.text(detail.author):weight(700):no_shrink())
+				:child(b.text("opened it on " .. words.date(detail.created)):color("dim"):no_shrink())
+		)
+		box:child(issue.facts(detail))
+	end
+	return box
+end
+
+local function waiting()
+	return b.div():row():items_center():gap(10):mt(8):child(kit.spinner(16, "dim")):child(b.text("Asking GitHub"):color("dim"))
+end
+
+local function failed(entry)
+	return b.div()
+		:col()
+		:gap(10)
+		:items_start()
+		:child(b.text("GitHub did not answer"):weight(650))
+		:child(b.text(entry.error or ""):color("dim"):wrap())
+		:child(kit.button("panel-retry", "Try again", { suffix = commands.label("refresh") }))
+end
+
+local function body(info, entry, detail)
+	if detail == nil then
+		if entry == nil or entry.status == "loading" then
+			return waiting()
+		end
+		return failed(entry)
+	end
+	if info.kind == "pull" then
+		return pull.body(detail, host)
+	end
+	return issue.body(detail)
+end
+
+-- What stands beside the list, `width` points wide.
+function panel.view(width)
+	local info = P.open
+	local entry = P.kept[info.id]
+	local detail = entry ~= nil and entry.detail or nil
+	local content = b.div():col():grow(1):min_w(0):min_h(0)
+	content:child(top(info, entry, detail))
+	content:child(b.div():h(1):bg(b.alpha("foreground", 0.18)):no_shrink())
+	content:child(
+		b.div()
+			:id(SCROLL)
+			:grow(1)
+			:min_h(0)
+			:scroll()
+			:col()
+			:pt(14)
+			:px(SIZE.pad)
+			:pb(SIZE.pad)
+			:child(body(info, entry, detail))
+	)
+	return b.div():row():w(width):no_shrink():min_h(0):child(content)
+end
+
+-- --- What the person does ------------------------------------------------------------------------
+
+-- A press on a button or a line of the panel, by its name. A reply, or nil where it is not the panel's.
+function panel.press(id)
+	if id == "panel-close" then
+		panel.close()
+		return true
+	elseif id == "panel-github" then
+		return P.open ~= nil and P.open.url ~= nil and { link = P.open.url } or true
+	elseif id == "panel-retry" then
+		panel.refresh()
+		return true
+	elseif id == "panel-work" and act.work_form ~= nil then
+		return act.work_form()
+	elseif id == "panel-review" and act.review_form ~= nil then
+		return act.review_form()
+	end
+	local index = string.match(id, "^check:(%d+)$")
+	if index ~= nil then
+		toggle_check(tonumber(index))
+		return true
+	end
+	index = string.match(id, "^check%-github:(%d+)$")
+	if index ~= nil then
+		local detail = panel.detail()
+		local row = detail ~= nil and detail.checks.rows[tonumber(index)] or nil
+		return row ~= nil and row.url ~= "" and { link = row.url } or true
+	end
+	return nil
+end
+
+return panel
