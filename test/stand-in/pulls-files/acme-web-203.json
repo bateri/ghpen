@@ -5,7 +5,7 @@
   "additions": 10,
   "deletions": 2,
   "changes": 12,
-  "patch": "@@ -1,4 +1,8 @@\n // src/main.rs\n-removed line 1\n-removed line 2\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,5 +1,13 @@\n use std::time::Duration;\n \n-pub fn limit_left(&self, key: &ApiKey) -> u32 {\n-    LIMIT - self.count(key)\n+/// Says how many limits a key may use, and when it may use more.\n+pub fn limit_left(&self, key: &ApiKey) -> Result<u32, MainError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).limits_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many windows a key may use, and when it may use more.\n+pub fn window_left(&self, key: &ApiKey) -> Result<u32, MainError> {\n+    let used = self.store.count(key.id, self.window)?;\n use crate::store::Store;"
  },
  {
   "filename": "README.md",
@@ -13,6 +13,6 @@
   "additions": 3,
   "deletions": 0,
   "changes": 3,
-  "patch": "@@ -1,2 +1,5 @@\n // README.md\n+added line 1\n+added line 2\n+added line 3\n // end"
+  "patch": "@@ -1,3 +1,6 @@\n # Rate limits\n \n+Each key has its own limit, set by its plan; the usage page shows what is left.\n+\n+Each key has its own window, set by its plan; the usage page shows what is left.\n "
  }
 ]

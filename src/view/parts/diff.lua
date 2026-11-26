@@ -24,6 +24,9 @@ diff.EDITOR = EDITOR
 -- the others and is not cut off the end of a text).
 local SPACE = "\u{00A0}"
 local NUMBER = 5
+-- The gutter's one column: the bar of a change.
+local CHANGE = "change"
+
 
 -- The state: the file that is open, what was read of each (`kept`, by pull request and path: a file the
 -- person has been to is not asked for again), and the editor's language.
@@ -63,7 +66,7 @@ local function build(file)
 		texts[#texts + 1] = text
 		local kind = line.kind
 		if kind == "add" or kind == "del" then
-			local ground = kind == "add" and b.alpha("success", 0.13) or b.alpha("error", 0.15)
+			local ground = kind == "add" and kit.change_ground("added", 0.1) or kit.change_ground("removed", 0.1)
 			if run ~= nil and run.kind == kind then
 				run.to = to
 			else
@@ -73,7 +76,7 @@ local function build(file)
 		else
 			end_run()
 			if kind == "hunk" then
-				grounds[#grounds + 1] = { from = from, to = to, line = b.alpha("foreground", 0.07) }
+				grounds[#grounds + 1] = { from = from, to = to, line = b.alpha("foreground", 0.04) }
 				looks[#looks + 1] = { from = from, to = to, color = "dim" }
 			elseif kind == "note" then
 				looks[#looks + 1] = { from = from, to = to, color = "dim", italic = true }
@@ -97,10 +100,25 @@ local function build(file)
 		}
 		at = to + 1
 	end
+	local last = file.lines[#file.lines]
+	if run ~= nil and last ~= nil and last.text == "" then
+		-- An empty line added or taken away at the very end: a range that ends where a line starts stops at
+		-- the line before, so the document ends with one more line (empty, unmarked) for the range to end at.
+		texts[#texts + 1] = ""
+		run.to = at
+	end
+	end_run()
+	-- A bar in `success` or `error` at the start of each run added or taken away, beside the pale ground
+	-- (textpen's gutter: the text and the marks of a change are the theme's, its ground alone is pulled).
+	local bars = {}
 	for _, ground in grounds do
+		if ground.kind == "add" or ground.kind == "del" then
+			local ink = ground.kind == "add" and "success" or "error"
+			bars[#bars + 1] = { from = ground.from, to = ground.to, gutter = ink, column = CHANGE, shape = "bar" }
+		end
 		ground.kind = nil
 	end
-	return { text = table.concat(texts, "\n"), grounds = grounds, looks = looks, widgets = widgets }
+	return { text = table.concat(texts, "\n"), grounds = grounds, looks = looks, widgets = widgets, bars = bars }
 end
 
 -- The decorations of the layer `diff`, against the text as the editor has it (`version`).
@@ -113,6 +131,9 @@ local function decorations(built, version)
 		all[#all + 1] = item
 	end
 	for _, item in built.widgets do
+		all[#all + 1] = item
+	end
+	for _, item in built.bars do
 		all[#all + 1] = item
 	end
 	return { decorate = "diff", version = version, from = 1, to = #built.text + 1, decorations = all }
@@ -361,16 +382,23 @@ local function top(open, file, entry)
 	return box
 end
 
--- The editor's options: read only, no gutter (the numbers are before each line, two columns of them), the
--- caret and the selection as the person's terminal draws them. The keys that are the page's are not the
--- editor's.
+-- The editor's options: read only; a gutter of one column, the bar of the lines added and taken away (the
+-- numbers are before each line, two columns of them); no caret and no ground for the caret's line (nothing
+-- is typed here, and a caret stood in the text like a mark of the diff); the selection as the person's
+-- terminal draws it. The keys that are the page's are not the editor's.
 local function editor_options()
 	return terminal.editor({
 		read_only = true,
-		gutter = false,
+		gutter = true,
+		gutters = { { name = CHANGE, width = 5, pad = 0 } },
+		marks = { bar = 3 },
+		caret = { color = false },
+		colors = { current_line = false },
 		wrap = false,
 		tab_width = 4,
-		line_height = 1.55,
+		-- textpen's height of a row. No guides of the indent: the numbers stand in the text before each line,
+		-- and the editor would draw the guides through them.
+		line_height = 1.6,
 		padding = 6,
 		scroll_margin = 3,
 		keymap = { ["space"] = { command = "move", movement = "page_down" } },

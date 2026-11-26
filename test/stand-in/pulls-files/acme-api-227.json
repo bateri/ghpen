@@ -5,7 +5,7 @@
   "additions": 18,
   "deletions": 2,
   "changes": 20,
-  "patch": "@@ -1,4 +1,8 @@\n // src/api/errors.rs\n-removed line 1\n-removed line 2\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,4 +1,12 @@\n use std::time::Duration;\n \n-pub fn limit_left(&self, key: &ApiKey) -> u32 {\n+/// Says how many limits a key may use, and when it may use more.\n+pub fn limit_left(&self, key: &ApiKey) -> Result<u32, ErrorsError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).limits_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many windows a key may use, and when it may use more.\n+pub fn window_left(&self, key: &ApiKey) -> Result<u32, ErrorsError> {\n use crate::store::Store;\n@@ -22,4 +30,12 @@ impl Limiter {\n \n use crate::plans::Plan;\n-    LIMIT - self.count(key)\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).windows_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many plans a key may use, and when it may use more.\n+pub fn plan_left(&self, key: &ApiKey) -> Result<u32, ErrorsError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).plans_per_minute();\n "
  },
  {
   "filename": "tests/errors.rs",
@@ -13,6 +13,6 @@
   "additions": 24,
   "deletions": 0,
   "changes": 24,
-  "patch": "@@ -1,2 +1,8 @@\n // tests/errors.rs\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,3 +1,15 @@\n use std::time::Duration;\n \n+#[test]\n+fn a_key_past_its_limit_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"limit\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_window_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n use crate::store::Store;\n@@ -21,3 +33,15 @@ impl Limiter {\n \n use crate::plans::Plan;\n+    let key = ApiKey::test(\"window\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_plan_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"plan\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n "
  }
 ]

@@ -218,7 +218,25 @@ local function has(name)
 	return b.has ~= nil and b.has(name) == true
 end
 
+-- The colours of lines added and taken away, textpen's (its `compare.lua`): terminals lay colours over one
+-- another in linear light, where the same opacity of a theme's green is loud on a dark ground and nearly
+-- grey on a light one (a theme whose `success` is a blue made a grey of it). The theme's green and red,
+-- pulled toward the pure ones, read as the same pale tint on both and leave the text its contrast. The
+-- ground alone: the words and the marks of a change (`+`, `−`, the bar, the counts) stay `success` and `error`,
+-- as textpen's do.
+local PURE = { added = "#00ff5a", removed = "#ff1f3d" }
+local ROLE = { added = "green", removed = "red" }
+
+local function change(kind)
+	return b.mix(ROLE[kind], PURE[kind], 0.75)
+end
+
+local function change_ground(kind, opacity)
+	return b.alpha(change(kind), opacity)
+end
+
 return {
+	change_ground = change_ground,
 	b = b,
 	u = u,
 	lib = lib,

@@ -13,7 +13,7 @@
   "additions": 12,
   "deletions": 9,
   "changes": 21,
-  "patch": "@@ -1,6 +1,8 @@\n // src/api/mod.rs\n-removed line 1\n-removed line 2\n-removed line 3\n-removed line 4\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,12 +1,15 @@\n use std::time::Duration;\n \n-pub fn limit_left(&self, key: &ApiKey) -> u32 {\n-    LIMIT - self.count(key)\n-}\n-\n-pub fn window_left(&self, key: &ApiKey) -> u32 {\n-    LIMIT - self.count(key)\n-}\n-\n-pub fn plan_left(&self, key: &ApiKey) -> u32 {\n+/// Says how many limits a key may use, and when it may use more.\n+pub fn limit_left(&self, key: &ApiKey) -> Result<u32, ModError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).limits_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many windows a key may use, and when it may use more.\n+pub fn window_left(&self, key: &ApiKey) -> Result<u32, ModError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).windows_per_minute();\n+    Ok(most.saturating_sub(used))\n use crate::store::Store;"
  },
  {
   "filename": "src/api/window.rs",
@@ -21,7 +21,7 @@
   "additions": 22,
   "deletions": 0,
   "changes": 22,
-  "patch": "@@ -1,2 +1,8 @@\n // src/api/window.rs\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,3 +1,14 @@\n use std::time::Duration;\n \n+/// Says how many limits a key may use, and when it may use more.\n+pub fn limit_left(&self, key: &ApiKey) -> Result<u32, WindowError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).limits_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many windows a key may use, and when it may use more.\n+pub fn window_left(&self, key: &ApiKey) -> Result<u32, WindowError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).windows_per_minute();\n use crate::store::Store;\n@@ -21,3 +32,14 @@ impl Limiter {\n \n use crate::plans::Plan;\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many plans a key may use, and when it may use more.\n+pub fn plan_left(&self, key: &ApiKey) -> Result<u32, WindowError> {\n+    let used = self.store.count(key.id, self.window)?;\n+    let most = self.plan_of(key).plans_per_minute();\n+    Ok(most.saturating_sub(used))\n+}\n+\n+/// Says how many keys a key may use, and when it may use more.\n "
  },
  {
   "filename": "tests/limits.rs",
@@ -29,7 +29,7 @@
   "additions": 56,
   "deletions": 0,
   "changes": 56,
-  "patch": "@@ -1,2 +1,8 @@\n // tests/limits.rs\n+added line 1\n+added line 2\n+added line 3\n+added line 4\n+added line 5\n+added line 6\n // end"
+  "patch": "@@ -1,3 +1,15 @@\n use std::time::Duration;\n \n+#[test]\n+fn a_key_past_its_limit_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"limit\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_window_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n use crate::store::Store;\n@@ -21,3 +33,15 @@ impl Limiter {\n \n use crate::plans::Plan;\n+    let key = ApiKey::test(\"window\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_plan_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"plan\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n \n@@ -41,3 +65,15 @@ impl Limiter {\n use crate::plans::Plan;\n use crate::store::Store;\n+#[test]\n+fn a_key_past_its_key_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"key\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_export_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n impl Limiter {\n@@ -61,3 +97,15 @@ impl Limiter {\n use crate::store::Store;\n \n+    let key = ApiKey::test(\"export\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n+#[test]\n+fn a_key_past_its_audit_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"audit\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n     /// What a key may do now.\n@@ -81,3 +129,11 @@ impl Limiter {\n \n impl Limiter {\n+#[test]\n+fn a_key_past_its_route_is_told_when_to_come_back() {\n+    let store = Store::in_memory();\n+    let limiter = Limiter::new(store, Duration::from_secs(60));\n+    let key = ApiKey::test(\"route\");\n+    assert_eq!(limiter.check(&key), Decision::Allow);\n+}\n+\n }"
  },
  {
   "filename": "docs/usage-page.md",
@@ -37,7 +37,7 @@
   "additions": 3,
   "deletions": 14,
   "changes": 17,
-  "patch": "@@ -1,6 +1,5 @@\n // docs/usage-page.md\n-removed line 1\n-removed line 2\n-removed line 3\n-removed line 4\n+added line 1\n+added line 2\n+added line 3\n // end"
+  "patch": "@@ -1,10 +1,5 @@\n # Rate limits\n \n-There is one limit for every key, 600 a minute.\n-\n-There is one window for every key, 600 a minute.\n-\n-There is one plan for every key, 600 a minute.\n-\n-There is one key for every key, 600 a minute.\n+Each key has its own limit, set by its plan; the usage page shows what is left.\n+\n \n@@ -28,10 +23,4 @@\n \n A key is told how many requests it has left in every answer.\n-\n-There is one export for every key, 600 a minute.\n-\n-There is one audit for every key, 600 a minute.\n-\n-There is one route for every key, 600 a minute.\n-\n+Each key has its own window, set by its plan; the usage page shows what is left.\n # Rate limits"
  },
  {
   "filename": "Cargo.toml",
@@ -45,6 +45,6 @@
   "additions": 1,
   "deletions": 4,
   "changes": 5,
-  "patch": "@@ -1,6 +1,3 @@\n // Cargo.toml\n-removed line 1\n-removed line 2\n-removed line 3\n-removed line 4\n+added line 1\n // end"
+  "patch": "@@ -1,7 +1,4 @@\n [dependencies]\n serde = \"1\"\n-limit = \"0.0\"\n-window = \"0.1\"\n-plan = \"0.2\"\n-key = \"0.3\"\n+limit = \"1.0\"\n serde = \"1\""
  }
 ]
