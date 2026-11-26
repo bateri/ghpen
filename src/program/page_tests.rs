@@ -1168,6 +1168,43 @@ fn what_the_pointer_does_on_the_panel_the_keyboard_does_as_well() {
 
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
+fn e_goes_from_one_failed_check_to_the_next_and_folds_the_last() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    for _ in 0..2 {
+        page.press("j").expect("j");
+    }
+    open_panel(&mut page, "#226", "2 checks failing");
+    let read = |job: &str| {
+        let wanted = format!("api repos/acme/api/actions/jobs/{job}/logs");
+        gh.runs().contains(&wanted)
+    };
+    page.press("e").expect("e");
+    page.wait_for(WITHIN, |_| read("7000"))
+        .unwrap_or_else(|why| panic!("the first log: {why:?}: {}", said(&page)));
+    assert!(!read("7001"));
+    page.press("e").expect("e again");
+    page.wait_for(WITHIN, |_| read("7001"))
+        .unwrap_or_else(|why| panic!("the second log: {why:?}: {}", said(&page)));
+    page.press("e").expect("e a third time");
+    page.wait_for(WITHIN, |page| !page.says("left: Some(60)"))
+        .expect("both are folded");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_palette_with_a_pull_request_open_offers_what_has_no_key() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.press("cmd+k").expect("the palette");
+    page.wait_for(WITHIN, |page| page.says("Do it"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.type_text("checkout").expect("the words");
+    page.wait_for(WITHIN, |page| page.says("Copy the checkout command"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
 fn the_palette_is_there_on_the_screen_of_the_missing_sign_in_and_does_what_its_button_does() {
     let gh = Canned::new(Mode::SignedOut);
     let panes = Panes::new();
