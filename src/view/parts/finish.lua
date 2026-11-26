@@ -75,15 +75,16 @@ function finish.can_close(info, detail)
 	return place ~= nil and place.enabled
 end
 
--- The place left of Comment: the same width whatever it says, and empty where there is nothing to close or
--- open. The element, or nil where the panel is not of a pull request or an issue.
+-- The button left of Comment, as wide as its words, as GitHub's is: Comment stays where it is as they
+-- change. The element, or nil where there is nothing to close or open, or the panel is not of a pull request
+-- or an issue.
 function finish.close_slot(info, detail)
 	if detail == nil or (info.kind ~= "pull" and info.kind ~= "issue") then
 		return nil
 	end
 	local place = close_place(info, detail)
 	if place == nil then
-		return b.div():w(SIZE.close_slot):no_shrink()
+		return nil
 	end
 	return kit.button("close-slot", place.words, {
 		chevron = place.menu,
@@ -91,7 +92,7 @@ function finish.close_slot(info, detail)
 		disabled = not place.enabled,
 		busy = F.busy[info.id .. ":close"] == true,
 		tip = place.tip,
-	}):w(SIZE.close_slot)
+	})
 end
 
 -- --- The writes -----------------------------------------------------------------------------------------

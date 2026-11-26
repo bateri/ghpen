@@ -2933,26 +2933,37 @@ fn in_a_panel_as_narrow_as_it_goes_the_close_place_and_comment_and_the_merge_lin
     assert!(merge.x + merge.w <= right + 0.5, "{merge:?} {right}");
     assert!(close.x + close.w <= send.x + 0.5, "{close:?} {send:?}");
     assert!(send.x + send.w <= right + 0.5, "{send:?} {right}");
-    // The close place is one width whatever it says, and Comment is on the same line.
-    assert!((close.w - 194.0).abs() < 1.0, "{close:?}");
+    // The close button is on Comment's line.
     assert!((close.y - send.y).abs() < 1.0, "{close:?} {send:?}");
-    // An issue's, which has the most to say (Close with comment and its mark) and a menu, is as wide.
+    // An issue's, which has the most to say once there are words in the field (Close with comment and
+    // its mark): it is as wide as its words, as GitHub's is, and grows to the left; Comment does not move.
     page.press("escape").expect("escape");
     page.press("4").expect("4");
     page.wait_for(WITHIN, |page| page.says("#224"))
         .expect("the issues are there");
     open_panel(&mut page, "#224", "Count 304s in the usage numbers");
     page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| {
+        page.says("Close issue") && page.bounds("close-slot").is_some()
+    })
+    .unwrap_or_else(|why| panic!("Close issue: {why:?}: {}", said(&page)));
+    let short = page.bounds("close-slot").expect("Close issue");
     page.type_text("Looks right").expect("the words");
     page.wait_for(WITHIN, |page| {
         page.says("Close with comment") && pressable(page, "comment-send")
     })
     .unwrap_or_else(|why| panic!("the place says so: {why:?}: {}", said(&page)));
     let issue = page.bounds("close-slot").expect("the close place");
-    let send = page.bounds("comment-send").expect("Comment");
-    assert!((issue.w - close.w).abs() < 0.5, "{issue:?} {close:?}");
-    assert!(issue.x + issue.w <= send.x + 0.5, "{issue:?} {send:?}");
-    assert!(send.x + send.w <= right + 0.5, "{send:?} {right}");
+    let at = page.bounds("comment-send").expect("Comment");
+    assert!((at.x - send.x).abs() < 0.5, "{at:?} {send:?}");
+    assert!(
+        (issue.x + issue.w - (short.x + short.w)).abs() < 0.5,
+        "{issue:?} {short:?}"
+    );
+    assert!(issue.w > short.w + 0.5, "{issue:?} {short:?}");
+    assert!(issue.x >= scroll.x - 0.5, "{issue:?} {scroll:?}");
+    assert!(issue.x + issue.w <= at.x + 0.5, "{issue:?} {at:?}");
+    assert!(at.x + at.w <= right + 0.5, "{at:?} {right}");
 }
 
 // --- Work on and the agents at work -----------------------------------------------------------------
