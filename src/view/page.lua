@@ -8,6 +8,7 @@ local commands = require("./parts/commands")
 local compose = require("./parts/compose")
 local data = require("./parts/data")
 local diff = require("./parts/diff")
+local feel = require("./parts/feel")
 local head = require("./parts/head")
 local help = require("./parts/help")
 local list = require("./parts/list")
@@ -349,11 +350,44 @@ local function beside(width)
 		:child(panel.view(width))
 end
 
+-- How long the light takes to cross the line, and how much of the page's width it is.
+local SWEEP, LIGHT = 1.2, 0.3
+
+-- The line along the top of the page, over the list and its head and what stands beside it, while GitHub is
+-- asked for the lists again (`⌘R`, the five minutes, a list gone to): the same in every width. It is out
+-- of the flow, so nothing moves when it comes or goes. A list that is coming says so in its own place and
+-- has none. Its light crosses it, moved by the terminal (a loop: the page is not drawn again for it), or by
+-- the page frame by frame where the terminal's kit has no loop. Under Reduce Motion it is lit and still.
+local function refreshing()
+	local told = S.topic ~= nil and S.topic.refreshing == true
+	if not (S.refreshing or told) or S.screen ~= "list" or S.snap == nil or S.snap.phase ~= "ready" then
+		return nil
+	end
+	local line = b.div():id("refreshing"):absolute():inset(0, 0, nil, 0):h(2):clip():bg(b.alpha("accent", 0.2))
+	if u.reduce_motion then
+		return line:bg(b.alpha("accent", 0.6))
+	end
+	local light = S.width * LIGHT
+	local lit = b.div():id("refreshing-light"):absolute():size(light, 2):bg("accent")
+	if kit.has("motion.loop") then
+		return line:child(lit:inset(0, nil, nil, -light):motion({
+			loop = { seconds = SWEEP, dx = S.width + light, ease = "linear", alternate = false },
+		}))
+	end
+	u:animate()
+	local at = (S.now % SWEEP) / SWEEP * (S.width + light) - light
+	return line:child(lit:inset(0, nil, nil, at))
+end
+
 -- The list and its head and, beside them, the pull request or the issue from the top of the page to the
 -- line of keys, with the edge between them. In a pane too narrow for both the panel has the pane to
 -- itself: the head is the list's, and it goes with the list.
 local function listing()
 	local page = b.div():col():grow(1):min_h(0)
+	local line = refreshing()
+	if line ~= nil then
+		page:child(line)
+	end
 	if S.covered then
 		return page:child(b.div():row():grow(1):min_h(0):child(beside(S.width)))
 	end
@@ -497,12 +531,14 @@ local function on_action(action)
 	elseif from == "commands" and kind == "command" then
 		return command(action.id)
 	elseif from == EDGE and kind == "resize" then
-		-- The edge goes with the pointer; where it is let go (or a key moved it) the width is kept.
-		panel.keep(math.floor(action.size + 0.5))
+		-- The edge goes with the pointer; where it is let go (or a key moved it) the width is kept. Dragged
+		-- into one of its ends, it knocks (`feel.lua`).
+		local width = math.floor(action.size + 0.5)
+		panel.keep(width)
 		if action.final then
-			act.panel_width(math.floor(action.size + 0.5))
+			act.panel_width(width)
 		end
-		return true
+		return feel.edge(action.size, SIZE.side_least, panel.most(S.width), action.final) or true
 	end
 	return true
 end
@@ -672,6 +708,17 @@ local function handle(event)
 	local over = nil
 	if POINTER[kind] then
 		over = b.layout.hit({ x = event.x, y = event.y })
+	end
+	if kind == "move" then
+		-- The finger is told when the pointer comes onto another line (`feel.lua`): not while a button is
+		-- held (a drag), nor where something is over the list.
+		if S.screen ~= "list" or modal() then
+			feel.off()
+		elseif S.armed == nil then
+			reply = b.merge(reply, feel.moved(over))
+		end
+	elseif kind == "leave" then
+		feel.off()
 	end
 	if kind == "press" then
 		S.armed = (event.button or "left") == "left" and over or nil

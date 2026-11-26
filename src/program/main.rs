@@ -292,13 +292,20 @@ fn options(session: &Arc<Session>, fallen_back: &Arc<Mutex<Option<u8>>>) -> Opti
 /// The session of a run: GitHub is asked with the system's `gh`.
 fn session() -> Arc<Session> {
     let setup = Setup::resolve(&lookup, std::env::current_dir().ok());
-    Arc::new(Session::new(
+    let session = Session::new(
         Arc::new(SystemGh),
         Paths::resolve(&lookup),
         setup,
         Arc::new(System),
         REFRESH_EVERY,
-    ))
+    );
+    // (`make demo` has the checks asked for every few seconds, to see one end in a minute.)
+    let session = match lookup("GHPEN_CHECKS_EVERY").and_then(|seconds| seconds.parse::<u64>().ok())
+    {
+        Some(seconds) => session.with_checks_poll(std::time::Duration::from_secs(seconds)),
+        None => session,
+    };
+    Arc::new(session)
 }
 
 fn main() -> ExitCode {

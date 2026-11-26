@@ -50,4 +50,14 @@
 - **`ghpen list` and `ghpen agent`.** `ghpen list [--reviews|--issues] [--json]` prints a list with the agent
   on each line it works on, for a script; `ghpen agent owner/repo#n` goes to that agent's pane. Neither writes
   to GitHub.
+- **Checks that end.** While checks of your pull requests run, ghpen asks for them every half minute with one
+  search; when they end a toast says which pull request and how it went, its row changes, and a sound plays
+  (one for passed, another if a check failed). Nothing sounds for what ended before you looked. The
+  notifications are asked every minute for the dot of their tab, and nothing is asked while GitHub says to
+  wait.
+- **Sound and touch only where they tell you something new.** The trackpad ticks as the pointer goes from one
+  line to another and knocks when the edge beside the list is dragged to an end; a sound plays when GitHub did
+  not take a write and when an agent stops. Each is asked of the terminal first and left out where it has none.
+- **A line of light along the top** while the lists are asked for again, and the agent's dot breathes while it
+  waits for you.
 - **`ghpen --text`** prints the lists in a terminal that shows no views.

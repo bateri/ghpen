@@ -208,6 +208,21 @@ pub fn mine(data: &Value) -> Result<Mine, Problem> {
 }
 
 #[derive(Debug, Deserialize)]
+struct MyOpenData {
+    open: Search,
+}
+
+/// My open pull requests as GitHub told them, asked for alone (`queries::my_open`).
+///
+/// # Errors
+///
+/// GitHub told what is not read.
+pub fn mine_open(data: &Value) -> Result<Vec<Pull>, Problem> {
+    let data: MyOpenData = from(data)?;
+    pulls_of(&data.open)
+}
+
+#[derive(Debug, Deserialize)]
 struct SearchData {
     search: Search,
 }

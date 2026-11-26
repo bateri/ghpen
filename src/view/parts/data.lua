@@ -1,6 +1,7 @@
 -- What the program tells and what the page asks of it (docs/calls.md): `boot`, the topic `lists`, `view`.
 
 local kit = require("../lib/kit")
+local feel = require("./feel")
 local list = require("./list")
 local panel = require("./panel")
 
@@ -123,6 +124,7 @@ function act.mark_read(row)
 	kit.call("mark_read", { thread = row.thread }, function(_, err)
 		if err then
 			kit.toast("It could not be marked as read: " .. (err.message or err.code), "warn")
+			kit.gather(feel.refused())
 			return true
 		end
 		list.want(onward)
@@ -147,13 +149,35 @@ function act.sign_in()
 	end)
 end
 
+-- What the checks that finished say, for a toast: how it went, and where.
+local function finished_words(item)
+	local where = item.repo .. " #" .. item.number
+	if item.result == "pass" then
+		return "Checks passed \u{B7} " .. where, "ok"
+	end
+	local failed = item.failed or 1
+	return string.format("%d %s failed \u{B7} %s", failed, failed == 1 and "check" or "checks", where), "warn"
+end
+
 -- The topic of the lists: told as the program has something new (whether `gh` is there and signed in,
--- who the person is, the dots of the tabs).
+-- who the person is, the dots of the tabs, the agents at work, the checks that finished).
 local function listen()
 	b.subscribe("lists", {}, function(told)
 		local before = S.topic ~= nil and S.topic.generation or nil
+		local was_working = S.topic ~= nil and S.topic.working or nil
 		S.topic = told
 		S.refreshing = false
+		-- An agent that stopped is heard, and so are checks that ended: the line says it and the toast
+		-- says which (`feel.lua`).
+		kit.gather(feel.agents(was_working, told.working, S.now or 0))
+		local news, ding = feel.checks(told.finished)
+		if news ~= nil then
+			for _, item in news do
+				local words, tone = finished_words(item)
+				kit.toast(words, tone)
+			end
+			kit.gather(ding)
+		end
 		if told.link == "ready" and told.generation ~= before then
 			act.view({})
 		end

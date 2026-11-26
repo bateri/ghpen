@@ -81,6 +81,12 @@ pub(crate) struct Canned {
     bodies: Mutex<Vec<(String, String)>>,
     /// The checks that were running have ended.
     done: Mutex<bool>,
+    /// They ended with one that failed (#88's deploy preview).
+    failing: Mutex<bool>,
+    /// The checks of these pull requests alone have ended (by number).
+    ended_of: Mutex<Vec<u64>>,
+    /// My pull requests are not answered while this is set: a list that takes a while.
+    held: std::sync::atomic::AtomicBool,
 }
 
 impl Canned {
@@ -91,6 +97,9 @@ impl Canned {
             asked: Mutex::new(Vec::new()),
             bodies: Mutex::new(Vec::new()),
             done: Mutex::new(false),
+            failing: Mutex::new(false),
+            ended_of: Mutex::new(Vec::new()),
+            held: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -116,6 +125,74 @@ impl Canned {
     /// From now on the checks that were running have ended.
     pub(crate) fn finish_checks(&self) {
         *self.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// My pull requests are not answered from now until `hold(false)`.
+    pub(crate) fn hold(&self, held: bool) {
+        self.held.store(held, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The checks that end, end with a failure in #88.
+    pub(crate) fn fail_checks(&self) {
+        *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// From now on the checks of pull request `number` have ended, the others' go on.
+    pub(crate) fn finish_checks_of(&self, number: u64) {
+        self.ended_of
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(number);
+    }
+
+    /// My pull requests while the checks of some alone have ended: the running ones, those taken from the
+    /// ended.
+    fn my_pulls_partly(&self) -> String {
+        let ended = self
+            .ended_of
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut data: serde_json::Value = serde_json::from_str(MY_PULLS).expect("the fixture");
+        let done: serde_json::Value = serde_json::from_str(MY_PULLS_DONE).expect("the fixture");
+        if let (Some(nodes), Some(taken)) = (
+            data["data"]["open"]["nodes"].as_array_mut(),
+            done["data"]["open"]["nodes"].as_array(),
+        ) {
+            for node in nodes.iter_mut() {
+                let number = node["number"].as_u64().unwrap_or_default();
+                if ended.contains(&number)
+                    && let Some(replacement) = taken.iter().find(|each| each["number"] == number)
+                {
+                    *node = replacement.clone();
+                }
+            }
+        }
+        data.to_string()
+    }
+
+    /// My pull requests when the checks have ended: as the fixture has them, or with #88's deploy preview
+    /// failed.
+    fn my_pulls_done(&self) -> String {
+        if !*self.done.lock().unwrap_or_else(PoisonError::into_inner) {
+            return self.my_pulls_partly();
+        }
+        if !*self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
+            return MY_PULLS_DONE.to_owned();
+        }
+        let mut data: serde_json::Value = serde_json::from_str(MY_PULLS_DONE).expect("the fixture");
+        if let Some(nodes) = data["data"]["open"]["nodes"].as_array_mut() {
+            for node in nodes.iter_mut().filter(|node| node["number"] == 88) {
+                node["statusCheckRollup"]["state"] = "FAILURE".into();
+                if let Some(last) = node["statusCheckRollup"]["contexts"]["nodes"]
+                    .as_array_mut()
+                    .and_then(|contexts| contexts.last_mut())
+                {
+                    last["conclusion"] = "FAILURE".into();
+                }
+            }
+        }
+        data.to_string()
     }
 
     /// How many times the operation `name` was asked.
@@ -218,11 +295,13 @@ impl Gh for Canned {
             Mode::Fine | Mode::Missing => {}
         }
         if args.starts_with(&["api", "graphql"]) {
-            let done = *self.done.lock().unwrap_or_else(PoisonError::into_inner);
+            while operation == "MyPulls" && self.held.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let ended = self.my_pulls_done();
             let body = match operation.as_str() {
                 "Viewer" => VIEWER,
-                "MyPulls" if done => MY_PULLS_DONE,
-                "MyPulls" => MY_PULLS,
+                "MyPulls" | "MyOpen" => &ended,
                 "ReviewPulls" => REVIEW_PULLS,
                 "MyIssues" => MY_ISSUES,
                 "SearchPulls" => SEARCH_PULLS,
@@ -1915,4 +1994,408 @@ fn an_agent_at_work_has_its_mark_on_its_line_and_shift_w_goes_to_its_pane() {
         .page
         .wait_for(WITHIN, |page| !page.says("Go to Claude"))
         .unwrap_or_else(|why| panic!("the mark goes: {why:?}: {}", said(&bench.page)));
+}
+
+// --- What the finger and the ear are given, and what is asked while the page waits (feel.lua) ---------------
+
+/// A session whose checks are asked for every `checks` and notifications every `inbox`.
+pub(crate) fn session_watching(
+    gh: &Arc<Canned>,
+    panes: &Arc<Panes>,
+    checks: Duration,
+    inbox: Duration,
+) -> Arc<Session> {
+    let setup = Setup {
+        path: vec![stand_in_bin()],
+        in_bateri: true,
+        folder: Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()),
+    };
+    Arc::new(
+        Session::new(
+            Arc::clone(gh) as Arc<dyn Gh>,
+            Paths { state: None },
+            setup,
+            Arc::clone(panes) as Arc<dyn Runner>,
+            Duration::from_secs(3600),
+        )
+        .with_agent_poll(Duration::from_millis(100))
+        .with_checks_poll(checks)
+        .with_inbox_poll(inbox),
+    )
+}
+
+/// The sounds the page asked for, by the kit's names, in order.
+fn heard(page: &Page) -> Vec<String> {
+    page.sounds()
+        .iter()
+        .filter_map(|ask| match ask {
+            pencere_view::sound::Ask::Play(play) => match &play.source {
+                pencere_view::sound::Source::Kit(name) => Some(name.clone()),
+                pencere_view::sound::Source::File(_) => None,
+            },
+            pencere_view::sound::Ask::Stop => None,
+        })
+        .collect()
+}
+
+/// The middle of the element named `name`, the host's points.
+fn middle_of(page: &Page, name: &str) -> pencere_view::Point {
+    let at = page
+        .bounds(name)
+        .unwrap_or_else(|| panic!("{name}: {}", said(page)));
+    pencere_view::Point {
+        x: at.x + at.w / 2.0,
+        y: at.y + at.h / 2.0,
+    }
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_pointer_ticks_once_for_each_line_it_comes_onto_and_never_for_the_wheel_or_the_keys() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    let before = page.haptics().len();
+    // Onto a line: one tick, and the pointer is the hand.
+    page.move_to(middle_of(&page, "row:r:acme/api#231"))
+        .expect("a move");
+    assert_eq!(page.haptics().len(), before + 1);
+    assert_eq!(page.cursor(), Some(pencere_view::Cursor::Pointer));
+    // Along the same line: no more.
+    let line = page.bounds("row:r:acme/api#231").expect("the line");
+    page.move_to(pencere_view::Point {
+        x: line.x + line.w - 60.0,
+        y: line.y + line.h / 2.0,
+    })
+    .expect("a move");
+    page.advance(0.1).expect("a moment");
+    assert_eq!(page.haptics().len(), before + 1, "{}", said(&page));
+    // Onto another line: one more, and the hand stays.
+    page.move_to(middle_of(&page, "row:r:acme/web#96"))
+        .expect("a move");
+    assert_eq!(page.haptics().len(), before + 2);
+    // A group's head, by its arrow or its name, is one line too.
+    page.move_to(middle_of(&page, "row:g:mine:ready"))
+        .expect("a move");
+    assert_eq!(page.haptics().len(), before + 3, "{}", said(&page));
+    let head = page.bounds("row:g:mine:ready").expect("the head");
+    page.move_to(pencere_view::Point {
+        x: head.x + 20.0,
+        y: head.y + head.h - 10.0,
+    })
+    .expect("a move");
+    assert_eq!(page.haptics().len(), before + 3, "{}", said(&page));
+    // Off the lines and back onto one: coming onto a line ticks.
+    page.move_to(middle_of(&page, "filter-box"))
+        .expect("a move");
+    assert_eq!(page.haptics().len(), before + 3);
+    let still = middle_of(&page, "row:r:acme/web#96");
+    page.move_to(still).expect("a move");
+    assert_eq!(page.haptics().len(), before + 4);
+    // The wheel under a pointer that stays, and the keys that move the cursor: no finger moved.
+    page.wheel_at(still, 0.0, 120.0).expect("the wheel");
+    page.advance(0.3).expect("a moment");
+    for _ in 0..3 {
+        page.press("j").expect("j");
+    }
+    page.press("k").expect("k");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(page.haptics().len(), before + 4);
+    assert!(page.sounds().is_empty(), "{:?}", heard(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_edge_knocks_once_as_a_drag_takes_it_into_an_end_and_never_for_its_keys() {
+    let size = (1900.0, 800.0);
+    let (_gh, _session, mut page) = open_lists(size);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    let before = page.haptics().len();
+    // Dragged a little, between its ends: nothing.
+    let handle = middle_of(&page, "side-edge/handle");
+    page.drag_between(
+        handle,
+        pencere_view::Point {
+            x: handle.x - 60.0,
+            y: handle.y,
+        },
+    )
+    .expect("the edge is dragged");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(page.haptics().len(), before, "{}", said(&page));
+    // As far as it goes, and on past it: one knock.
+    let handle = middle_of(&page, "side-edge/handle");
+    page.drag_between(
+        handle,
+        pencere_view::Point {
+            x: 100.0,
+            y: handle.y,
+        },
+    )
+    .expect("the edge is dragged");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(page.haptics().len(), before + 1);
+    // Its keys step it away from the end and back: no finger, nothing.
+    page.press("mod+shift+right").expect("the key");
+    page.press("mod+shift+left").expect("the key");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(page.haptics().len(), before + 1);
+    // Into the other end: one more.
+    let handle = middle_of(&page, "side-edge/handle");
+    page.drag_between(
+        handle,
+        pencere_view::Point {
+            x: size.0 - 20.0,
+            y: handle.y,
+        },
+    )
+    .expect("the edge is dragged");
+    page.advance(0.3).expect("a moment");
+    assert_eq!(page.haptics().len(), before + 2);
+    assert!(page.sounds().is_empty(), "{:?}", heard(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_write_github_does_not_take_is_heard_once_and_one_it_takes_is_not() {
+    let (gh, _session, mut page) = open_235();
+    gh.set_writes(Writes::Refused);
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("right").expect("right");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| {
+        page.says("Can not approve your own pull request")
+    })
+    .unwrap_or_else(|why| panic!("it says why: {why:?}: {}", said(&page)));
+    page.advance(0.3).expect("a moment");
+    assert_eq!(heard(&page), ["error"]);
+    // Taken: the toast says so, and nothing is heard.
+    gh.set_writes(Writes::Made);
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("Approved"))
+        .unwrap_or_else(|why| panic!("sent: {why:?}: {}", said(&page)));
+    page.advance(0.5).expect("a moment");
+    assert_eq!(heard(&page), ["error"]);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn checks_that_end_are_said_and_heard_once_and_the_rows_change_without_the_lists_asked_again() {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_watching(
+        &gh,
+        &Panes::new(),
+        Duration::from_secs(1),
+        Duration::from_secs(3600),
+    );
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    assert!(heard(&page).is_empty());
+    assert_eq!(gh.times("MyOpen"), 0);
+    let lists = gh.times("MyPulls");
+    gh.finish_checks();
+    // Both #88 and #233 end: each is said, and one sound is for the two.
+    page.wait_for(WITHIN, |page| {
+        page.says("Checks passed · acme/web #88") && page.says("Checks passed · acme/api #233")
+    })
+    .unwrap_or_else(|why| panic!("said: {why:?}: {}", said(&page)));
+    page.advance(0.3).expect("a moment");
+    assert_eq!(heard(&page), ["success"]);
+    assert!(
+        said_of(&page, "#88").contains("checks passed"),
+        "{}",
+        said(&page)
+    );
+    // Only the person's open pull requests were asked for, once.
+    assert_eq!(gh.times("MyPulls"), lists);
+    assert!(gh.times("MyOpen") >= 1);
+    // Nothing runs now: they are not asked for again, and nothing more is heard.
+    let asked = gh.times("MyOpen");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(gh.times("MyOpen"), asked);
+    page.advance(0.5).expect("a moment");
+    assert_eq!(heard(&page), ["success"]);
+    assert!(page.haptics().is_empty(), "{}", page.haptics().len());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_check_that_fails_is_heard_as_a_warning_and_says_how_many() {
+    let gh = Canned::new(Mode::Fine);
+    gh.fail_checks();
+    let session = session_watching(
+        &gh,
+        &Panes::new(),
+        Duration::from_secs(1),
+        Duration::from_secs(3600),
+    );
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    gh.finish_checks();
+    page.wait_for(WITHIN, |page| page.says("1 check failed · acme/web #88"))
+        .unwrap_or_else(|why| panic!("said: {why:?}: {}", said(&page)));
+    page.advance(0.3).expect("a moment");
+    // (#233 passed in the same asking: one sound for both, and a failure is the one that is heard.)
+    assert!(
+        page.says("Checks passed · acme/api #233"),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(heard(&page), ["warning"]);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn checks_that_had_ended_before_the_page_was_there_are_not_news() {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_watching(
+        &gh,
+        &Panes::new(),
+        Duration::from_secs(1),
+        Duration::from_secs(3600),
+    );
+    // (The lists are asked for once with the checks running, and the page opens; they end, and a second
+    // page that opens after is told only of what is ended.)
+    let first = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    gh.finish_checks();
+    let deadline = std::time::Instant::now() + WITHIN;
+    while gh.times("MyOpen") == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(first);
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens again");
+    page.advance(1.5).expect("a moment");
+    assert!(heard(&page).is_empty(), "{:?}", heard(&page));
+    assert!(
+        !page.says("checks passed") || said_of(&page, "#88").contains("checks passed"),
+        "{}",
+        said(&page)
+    );
+    assert!(!said(&page).contains("Checks passed"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_notifications_are_asked_again_every_minute_and_not_while_github_says_wait() {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_watching(
+        &gh,
+        &Panes::new(),
+        Duration::from_secs(3600),
+        Duration::from_millis(700),
+    );
+    let _page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    let notes = |gh: &Canned| {
+        gh.runs()
+            .iter()
+            .filter(|run| run.contains("notifications"))
+            .count()
+    };
+    std::thread::sleep(Duration::from_millis(2200));
+    assert!(notes(&gh) >= 3, "{:?}", gh.runs());
+    // GitHub asks to wait: the lists are asked once more and none after.
+    gh.set_mode(Mode::RateLimited);
+    session.refresh();
+    let deadline = std::time::Instant::now() + WITHIN;
+    while !session.is_paused() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(session.is_paused());
+    std::thread::sleep(Duration::from_millis(300));
+    let then = notes(&gh);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert_eq!(notes(&gh), then, "{:?}", gh.runs());
+}
+
+/// What `ls --json` says of the one agent at work on #231, which wrote `ago` seconds ago.
+fn ls_of_p41(ago: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_secs();
+    format!(
+        r#"{{"windows":null,"terminals":[{{"id":"p41","state":"running","program":"claude","label":"acme/api#231","output_at":{}}}]}}"#,
+        now - ago
+    )
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_agent_that_stops_is_heard_once_and_again_only_a_while_later() {
+    let mut bench = bench(true);
+    bench.panes.show(&ls_of_p41(0));
+    let stopped = |page: &Page| page.bounds("agent-idle:acme/api#231").is_some();
+    bench
+        .page
+        .wait_for(WITHIN, |page| {
+            !said_of(page, "Go to Claude, at work").is_empty()
+        })
+        .unwrap_or_else(|why| panic!("the mark: {why:?}: {}", said(&bench.page)));
+    assert!(heard(&bench.page).is_empty());
+    // It stops: it is heard.
+    bench.panes.show(&ls_of_p41(60));
+    bench
+        .page
+        .wait_for(WITHIN, stopped)
+        .unwrap_or_else(|why| panic!("stopped: {why:?}: {}", said(&bench.page)));
+    bench.page.advance(0.3).expect("a moment");
+    assert_eq!(heard(&bench.page), ["notify"]);
+    // It writes and stops again at once (its prompt drawn again): not again.
+    bench.panes.show(&ls_of_p41(0));
+    bench
+        .page
+        .wait_for(WITHIN, |page| !stopped(page))
+        .unwrap_or_else(|why| panic!("at work: {why:?}: {}", said(&bench.page)));
+    bench.panes.show(&ls_of_p41(60));
+    bench
+        .page
+        .wait_for(WITHIN, stopped)
+        .unwrap_or_else(|why| panic!("stopped again: {why:?}: {}", said(&bench.page)));
+    bench.page.advance(0.3).expect("a moment");
+    assert_eq!(heard(&bench.page), ["notify"]);
+    // A while later it works and stops: heard again.
+    bench.page.advance(31.0).expect("a while");
+    bench.panes.show(&ls_of_p41(0));
+    bench
+        .page
+        .wait_for(WITHIN, |page| !stopped(page))
+        .unwrap_or_else(|why| panic!("at work: {why:?}: {}", said(&bench.page)));
+    bench.panes.show(&ls_of_p41(60));
+    bench
+        .page
+        .wait_for(WITHIN, stopped)
+        .unwrap_or_else(|why| panic!("stopped: {why:?}: {}", said(&bench.page)));
+    bench.page.advance(0.3).expect("a moment");
+    assert_eq!(heard(&bench.page), ["notify", "notify"]);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn an_agent_found_stopped_when_the_page_begins_is_not_heard() {
+    let panes = Panes::new();
+    panes.show(&ls_of_p41(60));
+    let gh = Canned::new(Mode::Fine);
+    let session = session_keeping(&gh, true, &panes, None);
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    page.wait_for(WITHIN, |page| {
+        page.bounds("agent-idle:acme/api#231").is_some()
+    })
+    .unwrap_or_else(|why| panic!("the mark: {why:?}: {}", said(&page)));
+    page.advance(0.5).expect("a moment");
+    assert!(heard(&page).is_empty(), "{:?}", heard(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_line_runs_along_the_top_while_the_lists_are_asked_again_and_leaves_with_the_answer() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    assert!(page.bounds("refreshing").is_none(), "{}", said(&page));
+    let line_at = page.bounds("row:r:acme/api#231");
+    gh.hold(true);
+    page.press("cmd+r").expect("refresh");
+    page.wait_for(WITHIN, |page| page.bounds("refreshing").is_some())
+        .unwrap_or_else(|why| panic!("the line: {why:?}: {}", said(&page)));
+    // It is out of the flow: the head and the first line are where they were.
+    assert_eq!(page.bounds("row:r:acme/api#231"), line_at);
+    gh.hold(false);
+    page.wait_for(WITHIN, |page| page.bounds("refreshing").is_none())
+        .unwrap_or_else(|why| panic!("the line leaves: {why:?}: {}", said(&page)));
 }

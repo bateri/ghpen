@@ -164,17 +164,24 @@ dev: pencere
 # demo runs ghpen in this pane as `dev` does, on the stand-in `gh` of the tests (test/stand-in/): pull
 # requests, reviews, an inbox and issues that are made up, and nothing sent anywhere. The stand-in
 # `gh`, `bateri` and agents are first on the PATH (the person's own `gh` is never run), so Work on starts
-# nothing; what is kept (the width of the panel, the list) is in a folder of its own. A check that was
-# running ends STANDIN_AFTER seconds (8) after the first answer: the sound and the toast of it.
+# nothing but a record of what it was asked (the pane is said to be in bateri, so that Work on is
+# there to try: the stand-in `bateri` makes p41 when asked, and the line of the one handed to it shows its
+# agent); what is kept (the
+# width of the panel, the list) is in a folder of its own. The checks that were running (#88 and #233)
+# end STANDIN_AFTER seconds (8) after the first answer, and ghpen asks for them every CHECKS_EVERY
+# seconds (4; 30 when it is not the demo): the toast, the sound and the row of it.
 # `make demo STANDIN_DELAY=0.8` has each answer take that long, as a real one does.
 STANDIN_DELAY ?=
+STANDIN_AFTER ?= 8
+CHECKS_EVERY ?= 4
 demo: pencere
 	@state=$$(mktemp -d) && echo "ghpen demo: the stand-in gh; kept in $$state" && \
 		env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GH_HOST \
 		PATH="$(CURDIR)/test/stand-in/bin:$$PATH" GH_CONFIG_DIR="$$state/gh" \
 		XDG_STATE_HOME="$$state/state" STANDIN_STATE="$$state/standin" \
 		STANDIN_LOG="$$state/gh.log" STANDIN_BATERI_LOG="$$state/bateri.log" \
-		STANDIN_DELAY="$(STANDIN_DELAY)" "$(PENCERE)" dev
+		STANDIN_DELAY="$(STANDIN_DELAY)" STANDIN_AFTER="$(STANDIN_AFTER)" \
+		GHPEN_CHECKS_EVERY="$(CHECKS_EVERY)" BATERI_TAB_URL="bateri://stand-in/demo" "$(PENCERE)" dev
 
 # dist makes the programs for one target (TARGET, a Rust target triple) into dist/release: Apple
 # silicon Macs and both Linux architectures, the Linux ones linked statically with musl (bateri, the

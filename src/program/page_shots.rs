@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use pencere_drive::headless::Error;
 use pencere_drive::shot::{Fonts, Palette};
 
-use crate::page_tests::{Canned, MID, Mode, PANE, Page, Panes, open, session_over};
+use crate::page_tests::{
+    Canned, MID, Mode, PANE, Page, Panes, open, session_over, session_watching,
+};
 
 /// A page as large as a terminal pane on a laptop.
 const BIG: (f32, f32) = (1280.0, 800.0);
@@ -250,12 +252,22 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Dark, "work-outside.png");
     let gh = Canned::new(Mode::Fine);
     let panes = Panes::new();
-    let session = session_over(&gh, true, &panes);
+    let session = session_watching(
+        &gh,
+        &panes,
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(3600),
+    );
     let mut page = open(&session, BIG, Some(&fonts), "Needs you")?;
     panes.show(
         r#"{"windows":null,"terminals":[{"id":"p41","state":"running","program":"claude","label":"acme/api#231"}]}"#,
     );
     page.wait_for(crate::page_tests::WITHIN, |page| page.says("Go to Claude"))?;
+    // The checks of #88 end while the agent works (the ones of #233 go on): the toast, and the row.
+    gh.finish_checks_of(88);
+    page.wait_for(crate::page_tests::WITHIN, |page| {
+        page.says("Checks passed \u{b7} acme/web #88")
+    })?;
     page.advance(0.5)?;
     save(&page, &fonts, Palette::Dark, "started.png");
 

@@ -19,7 +19,7 @@ use crate::model::detail::{DiscussionDetail, IssueDetail, PullDetail};
 use crate::model::diff::FileDiff;
 use crate::model::issue::Issue;
 use crate::model::note::Note;
-use crate::model::pull::Pull;
+use crate::model::pull::{Checks, Pull};
 use crate::model::time;
 use crate::state::Paths;
 use crate::work::bateri::{self, Place};
@@ -29,6 +29,17 @@ use crate::work::{self, Setup};
 
 /// How often the lists the person looks at are asked again, and what `⌘R` does at once.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(300);
+
+/// How often the person's open pull requests are asked for alone while the checks of some of them run: one
+/// search, so that a check that ends is seen within the half minute.
+pub const CHECKS_EVERY: Duration = Duration::from_secs(30);
+
+/// How often the notifications are asked again: GitHub's own least wait between two askings of them
+/// (`X-Poll-Interval`, which `gh api` does not show without a flag the pen does not use).
+pub const INBOX_EVERY: Duration = Duration::from_secs(60);
+
+/// How many of the checks that ended are kept to tell the page, the last.
+const FINISHED_KEPT: usize = 5;
 
 /// The days a merged or closed pull request stays in My pull requests.
 pub const LATELY_DAYS: i64 = 14;
@@ -179,6 +190,65 @@ pub struct State {
     pub signing_in: bool,
     /// The agents at work, by the reference of what they work on (`acme/api#231`).
     pub working: std::collections::HashMap<String, Working>,
+    /// The checks of the person's pull requests that ended while they were seen to run.
+    pub ended: Ended,
+}
+
+/// A pull request of the person's whose checks were running and have ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    /// All passed, or at least one failed.
+    pub passed: bool,
+    /// How many failed.
+    pub failed: usize,
+}
+
+/// The checks that ended: how many ever (`seq`, which only goes up) and the last few.
+#[derive(Debug, Default)]
+pub struct Ended {
+    pub seq: u64,
+    pub items: Vec<Finished>,
+}
+
+impl State {
+    fn note_ended(&mut self, items: Vec<Finished>) {
+        for item in items {
+            self.ended.seq += 1;
+            self.ended.items.push(item);
+        }
+        let extra = self.ended.items.len().saturating_sub(FINISHED_KEPT);
+        self.ended.items.drain(..extra);
+    }
+}
+
+/// The pull requests of `new` whose checks were running in `old` and are not any more: only a pull request
+/// seen running is one whose checks ended (one that came with its checks done, or was never seen, is not).
+fn ended_between(old: &[Pull], new: &[Pull]) -> Vec<Finished> {
+    new.iter()
+        .filter_map(|pull| {
+            let before = old
+                .iter()
+                .find(|before| before.repo == pull.repo && before.number == pull.number)?;
+            if before.checks.state != Checks::Running {
+                return None;
+            }
+            let passed = match pull.checks.state {
+                Checks::Pass => true,
+                Checks::Fail => false,
+                Checks::Running | Checks::None => return None,
+            };
+            Some(Finished {
+                repo: pull.repo.clone(),
+                number: pull.number,
+                title: pull.title.clone(),
+                passed,
+                failed: if passed { 0 } else { pull.checks.failed.max(1) },
+            })
+        })
+        .collect()
 }
 
 impl std::fmt::Debug for Mine {
@@ -204,6 +274,8 @@ struct Shared {
     clock: Clock,
     refresh_every: Duration,
     agents_every: Duration,
+    checks_every: Duration,
+    inbox_every: Duration,
     started: std::sync::atomic::AtomicBool,
 }
 
@@ -249,6 +321,8 @@ impl Session {
                 clock: Box::new(now_seconds),
                 refresh_every,
                 agents_every: AGENTS_EVERY,
+                checks_every: CHECKS_EVERY,
+                inbox_every: INBOX_EVERY,
                 started: std::sync::atomic::AtomicBool::new(false),
             }),
             paths,
@@ -263,6 +337,32 @@ impl Session {
             shared.agents_every = every;
         }
         self
+    }
+
+    /// The same, asking for the checks that run every `every` (not under a second, nor over five minutes).
+    #[must_use]
+    pub fn with_checks_poll(mut self, every: Duration) -> Self {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.checks_every = every.clamp(Duration::from_secs(1), REFRESH_EVERY);
+        }
+        self
+    }
+
+    /// The same, asking for the notifications every `every`: a test's.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_inbox_poll(mut self, every: Duration) -> Self {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.inbox_every = every;
+        }
+        self
+    }
+
+    /// Whether GitHub asked to wait: a test's.
+    #[cfg(test)]
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        lock(&self.shared.state).paused.is_some()
     }
 
     /// The way programs are run (`bateri` and the agents).
@@ -376,6 +476,12 @@ impl Session {
         std::thread::Builder::new()
             .name("ghpen-tick".to_owned())
             .spawn(move || tick(&weak))
+            .map(drop)
+            .unwrap_or(());
+        let weak = Arc::downgrade(&self.shared);
+        std::thread::Builder::new()
+            .name("ghpen-watch".to_owned())
+            .spawn(move || watch(&weak))
             .map(drop)
             .unwrap_or(());
         // (Agents are looked for only where a pane can be made: that is where they were started.)
@@ -822,6 +928,106 @@ fn refresh_lists(shared: &Arc<Shared>) {
     }
 }
 
+/// Whether GitHub asked to wait: nothing is asked for on the side until the lists are asked again.
+fn waiting(shared: &Shared) -> bool {
+    lock(&shared.state).paused.is_some()
+}
+
+/// What is asked between the five minutes: the person's pull requests alone every half minute while the
+/// checks of some run, and the notifications every minute (the dot of their tab). Nothing while GitHub
+/// asked to wait, or `gh` is not signed in.
+fn watch(shared: &Weak<Shared>) {
+    let step = Duration::from_millis(100);
+    let mut checks = Duration::ZERO;
+    let mut inbox = Duration::ZERO;
+    loop {
+        std::thread::sleep(step);
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        checks += step;
+        inbox += step;
+        if checks >= shared.checks_every {
+            checks = Duration::ZERO;
+            let (ready, running) = {
+                let state = lock(&shared.state);
+                (
+                    state.link == Some(Link::Ready),
+                    state.mine.data.as_ref().is_some_and(|mine| {
+                        mine.open
+                            .iter()
+                            .any(|pull| pull.checks.state == Checks::Running)
+                    }),
+                )
+            };
+            if ready && running && !waiting(&shared) {
+                poll_checks(&shared);
+            }
+        }
+        if inbox >= shared.inbox_every {
+            inbox = Duration::ZERO;
+            if lock(&shared.state).link == Some(Link::Ready) && !waiting(&shared) {
+                fetch(&shared, List::Inbox);
+            }
+        }
+    }
+}
+
+/// Asks for the person's open pull requests alone and puts what GitHub says in the ones held, to see the
+/// checks that run end. Where one came or went the whole list is asked for instead. A failure is not said:
+/// the lists' own asking says it, and this is asked again in the half minute.
+fn poll_checks(shared: &Arc<Shared>) {
+    let never = || false;
+    let variables = json!({ "open": queries::search::mine_open() });
+    let asked = shared
+        .client
+        .graphql("MyOpen", &queries::my_open(), &variables, &never)
+        .and_then(|data| read::mine_open(&data));
+    match asked {
+        Ok(open) => merge_open(shared, open),
+        Err(Problem::RateLimited { until }) => {
+            let mut state = lock(&shared.state);
+            state.paused = Some(until);
+            state.generation += 1;
+            drop(state);
+            shared.changed.notify_all();
+        }
+        Err(_) => {}
+    }
+}
+
+fn merge_open(shared: &Arc<Shared>, open: Vec<Pull>) {
+    let mut state = lock(&shared.state);
+    let Some(held) = state.mine.data.as_ref() else {
+        return;
+    };
+    let same = held.open.len() == open.len()
+        && open.iter().all(|new| {
+            held.open
+                .iter()
+                .any(|old| old.repo == new.repo && old.number == new.number)
+        });
+    if !same {
+        // (One was opened, merged or closed: the groups are not the ones held.)
+        drop(state);
+        fetch(shared, List::Mine);
+        return;
+    }
+    if held.open == open {
+        return;
+    }
+    let ended = ended_between(&held.open, &open);
+    if let Some(held) = state.mine.data.as_mut() {
+        held.open = open;
+    }
+    state.mine.at = Some(Instant::now());
+    state.mine.at_epoch = Some((shared.clock)());
+    state.note_ended(ended);
+    state.generation += 1;
+    drop(state);
+    shared.changed.notify_all();
+}
+
 fn tick(shared: &Weak<Shared>) {
     let step = Duration::from_millis(500);
     let mut waited = Duration::ZERO;
@@ -1014,7 +1220,16 @@ fn settle(shared: &Shared, list: List, answer: Result<Loaded, Problem>) {
             }};
         }
         match answer {
-            Ok(Loaded::Mine(value)) => put!(mine, value),
+            Ok(Loaded::Mine(value)) => {
+                let ended = state
+                    .mine
+                    .data
+                    .as_ref()
+                    .map(|held| ended_between(&held.open, &value.open))
+                    .unwrap_or_default();
+                state.note_ended(ended);
+                put!(mine, value);
+            }
             Ok(Loaded::Reviews(value)) => put!(reviews, value),
             Ok(Loaded::Issues(value)) => put!(issues, value),
             Ok(Loaded::Inbox(value)) => put!(inbox, value),
@@ -1109,5 +1324,63 @@ mod tests {
         let later = agents_at_work(&panes, 130.0);
         assert!(later["acme/api#231"].idle);
         assert!(later["acme/web#96"].idle);
+    }
+
+    fn with_checks(number: u64, state: Checks, failed: usize) -> Pull {
+        let mut pull = crate::model::pull::fixture(number);
+        pull.checks.state = state;
+        pull.checks.failed = failed;
+        pull
+    }
+
+    #[test]
+    fn checks_that_ended_are_the_ones_seen_running_and_no_others() {
+        let before = [
+            with_checks(1, Checks::Running, 0),
+            with_checks(2, Checks::Running, 0),
+            with_checks(3, Checks::Running, 0),
+            with_checks(4, Checks::Pass, 0),
+            with_checks(5, Checks::None, 0),
+        ];
+        let after = [
+            with_checks(1, Checks::Pass, 0),
+            with_checks(2, Checks::Fail, 2),
+            with_checks(3, Checks::Running, 1),
+            with_checks(4, Checks::Fail, 1),
+            with_checks(5, Checks::Pass, 0),
+            // Not seen before: it came with its checks done.
+            with_checks(6, Checks::Pass, 0),
+        ];
+        let ended = ended_between(&before, &after);
+        let which: Vec<(u64, bool, usize)> = ended
+            .iter()
+            .map(|item| (item.number, item.passed, item.failed))
+            .collect();
+        assert_eq!(which, [(1, true, 0), (2, false, 2)]);
+        // Where nothing was held before, nothing ended.
+        assert!(ended_between(&[], &after).is_empty());
+        // Checks that ended with none failed counted say one.
+        let odd = ended_between(
+            &[with_checks(1, Checks::Running, 0)],
+            &[with_checks(1, Checks::Fail, 0)],
+        );
+        assert_eq!(odd[0].failed, 1);
+    }
+
+    #[test]
+    fn the_ended_are_counted_for_ever_and_the_last_few_are_kept() {
+        let mut state = State::default();
+        for number in 1..=7 {
+            state.note_ended(vec![Finished {
+                repo: "acme/api".to_owned(),
+                number,
+                title: "A change".to_owned(),
+                passed: true,
+                failed: 0,
+            }]);
+        }
+        assert_eq!(state.ended.seq, 7);
+        let kept: Vec<u64> = state.ended.items.iter().map(|item| item.number).collect();
+        assert_eq!(kept, [3, 4, 5, 6, 7]);
     }
 }

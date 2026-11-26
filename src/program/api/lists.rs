@@ -441,6 +441,30 @@ struct Topic {
     dots: Dots,
     /// The agents at work, by the reference of what they work on (`acme/api#231`).
     working: std::collections::BTreeMap<String, WorkingMessage>,
+    /// The checks of the person's pull requests that ended while they were seen to run.
+    finished: FinishedMessage,
+    /// GitHub is being asked for the lists again, the ones the person has (the notifications, which are
+    /// asked every minute for their dot, are not of them).
+    refreshing: bool,
+}
+
+#[derive(Serialize)]
+struct FinishedMessage {
+    /// How many ended since the program began: the page says each once by where it was before.
+    seq: u64,
+    /// The last few, oldest first.
+    items: Vec<FinishedItem>,
+}
+
+#[derive(Serialize)]
+struct FinishedItem {
+    repo: String,
+    number: u64,
+    title: String,
+    /// `pass` or `fail`.
+    result: &'static str,
+    /// How many checks failed.
+    failed: usize,
 }
 
 #[derive(Serialize)]
@@ -470,6 +494,22 @@ fn topic_message(state: &State) -> Topic {
         login: state.login.clone(),
         signing_in: state.signing_in,
         paused: state.paused.map(|until| PausedMessage { until }),
+        refreshing: state.mine.loading || state.reviews.loading || state.issues.loading,
+        finished: FinishedMessage {
+            seq: state.ended.seq,
+            items: state
+                .ended
+                .items
+                .iter()
+                .map(|item| FinishedItem {
+                    repo: item.repo.clone(),
+                    number: item.number,
+                    title: item.title.clone(),
+                    result: if item.passed { "pass" } else { "fail" },
+                    failed: item.failed,
+                })
+                .collect(),
+        },
         working: state
             .working
             .iter()

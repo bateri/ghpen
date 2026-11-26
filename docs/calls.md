@@ -222,6 +222,20 @@ directly; `inbox`: a notification is unread) and `working` (the agents at work, 
 work on, `owner/name#number`: `agent` (`Claude`, `Codex`, `Cursor`) and `idle` (it has written nothing for
 10 seconds: it is done, or it waits for the person: which of them cannot be told)).
 
+`finished` is the checks of the person's pull requests that ended while they were seen running: `seq` (how
+many ended since the program began; it only goes up) and `items` (the last five, oldest first): `repo`, `number`,
+`title`, `result` (`pass`, or `fail` where at least one check failed) and `failed` (how many). The page says
+what is new by `seq`: the first topic it is told only sets where it is, so what ended before it looked is not
+news. `refreshing` is true while the lists the person has (My pull requests, Reviews, My issues) are asked for
+again; the notifications, asked every minute for the dot of their tab, are not of it.
+
+While some of the person's open pull requests have checks running, the program asks GitHub for those pull
+requests alone every 30 seconds (one search, `MyOpen`; `GHPEN_CHECKS_EVERY`, in seconds, from 1 to 300, says
+another time: `make demo` sets it to 4): where it finds the same pull requests it changes their checks in
+what it holds, and where one came or went it asks for the whole list. The notifications are asked every 60
+seconds, GitHub's least wait between two askings (`X-Poll-Interval`; `gh api` shows the header only with a
+flag the pen does not use). None of this is asked while GitHub has asked to wait (`paused`).
+
 The agents are found in the panes of bateri, when ghpen is in one: a pane that runs an agent and is named for
 a pull request or an issue is an agent at work on it, whoever started it; of two on one, the one started
 last. The panes are looked at every 3 seconds, and the page is told only where something changed.

@@ -4,6 +4,7 @@
 -- program once for each press; where the answer is lost nothing is sent again.
 
 local kit = require("../lib/kit")
+local feel = require("./feel")
 local commands = require("./commands")
 local compose = require("./compose")
 
@@ -125,6 +126,7 @@ function review.send(detail)
 			else
 				R.problems[id] = err.message or err.code
 			end
+			kit.gather(feel.refused())
 			return true
 		end
 		-- Sent: the form is closed, the pull request stays open and shows the review, and the lists are

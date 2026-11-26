@@ -818,3 +818,62 @@ fn the_agents_at_work_are_in_the_topic_whoever_started_them() {
     );
     assert!(home.bateri_looks().is_empty(), "{:?}", home.bateri_looks());
 }
+
+// --- Watching the checks and the notifications ---------------------------------------------------------
+
+#[test]
+fn checks_that_end_are_told_by_the_topic_once_each_and_the_open_pull_requests_are_asked_for_alone()
+{
+    let home = Home::new();
+    // The stand-in has #88 and #233 running, and ends them two seconds after the first answer; the
+    // checks are asked for every second.
+    let log = home.record(
+        &listening()
+            .env("GHPEN_CHECKS_EVERY", "1")
+            .env("STANDIN_AFTER", "2")
+            .limit(10),
+    );
+    let told = pushes(&log);
+    let ended = told
+        .iter()
+        .find(|topic| topic["finished"]["seq"] == 2)
+        .unwrap_or_else(|| panic!("two checks ended: {told:?}\n{log}"));
+    let items = ended["finished"]["items"].as_array().expect("items");
+    let which: Vec<String> = items
+        .iter()
+        .map(|item| format!("{}#{} {}", item["repo"], item["number"], item["result"]))
+        .collect();
+    assert_eq!(items.len(), 2, "{which:?}");
+    assert!(
+        which.iter().any(|item| item == "\"acme/web\"#88 \"pass\""),
+        "{which:?}"
+    );
+    assert!(
+        which.iter().any(|item| item == "\"acme/api\"#233 \"pass\""),
+        "{which:?}"
+    );
+    // Never more than once each: the number only goes up to two.
+    assert!(
+        told.iter()
+            .all(|topic| topic["finished"]["seq"].as_u64() <= Some(2)),
+        "{told:?}"
+    );
+    // Before they ended the topic had none, and the lists did not tell it again.
+    assert_eq!(told[0]["finished"]["seq"], 0);
+    // GitHub was asked for the open pull requests alone, as a read, and for nothing new.
+    let operations: Vec<String> = home.calls().iter().map(common::Call::operation).collect();
+    assert!(
+        operations.iter().any(|each| each == "MyOpen"),
+        "{operations:?}"
+    );
+    for call in home.calls() {
+        let words = call.argv.join(" ");
+        assert!(
+            call.argv == ["--version"]
+                || call.argv == ["api", "graphql", "--input", "-"]
+                || call.argv == ["api", "notifications?all=true&per_page=50"],
+            "{words}"
+        );
+        assert!(!call.stdin.contains("mutation"), "{}", call.stdin);
+    }
+}

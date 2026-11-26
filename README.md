@@ -28,14 +28,91 @@ The installer takes the newest [release](https://github.com/bateri/ghpen/release
 ## Use
 
 Open it in a pane. There is nothing to set: it uses the login `gh` has (`gh auth login` once, or the
-pane offers to do it beside itself in bateri).
+pane offers to do it beside itself in bateri). Over `ssh`, run it on the server: `gh` is the server's.
 
-- `1` to `4` (or `g`): My pull requests, Reviews, Inbox, My issues.
-- Up and Down (or `j` and `k`) move; Left and Right fold and open a group; Enter opens the row on GitHub.
-- `/` filters the list; Esc clears it.
-- Cmd+R asks GitHub again (it also asks every five minutes); Cmd+K finds a command; `?` shows every key.
+<img src="docs/no-gh.png" width="360" alt="without gh the pane says how to get it"> <img src="docs/signed-out.png" width="360" alt="signed out of gh: it signs in in a pane beside itself">
 
-Over `ssh`, run it on the server: `gh` is the server's.
+### Your pull requests
+
+`1` to `4` (or `g`) go between My pull requests, Reviews, Inbox and My issues. My pull requests come in
+groups by what each needs from you: Needs you (a failing check, requested changes, a conflict), Ready to
+merge, In review and Draft, with Merged and Closed (the last 14 days) folded. Each row says its checks and,
+in a word, why it is where it is. Up and Down (or `j` and `k`) move, Left and Right fold and open a group,
+`/` filters the list (Esc clears it), Cmd+R asks GitHub again, Cmd+K finds a command and `?` shows every key.
+
+<img src="docs/prs-list.png" width="720" alt="ghpen: your pull requests, grouped by what each needs">
+
+### A pull request beside the list
+
+Enter (or a click) opens it. The merge line says in one sentence why it cannot merge yet; then the checks that
+fail or still run (a failed check unfolds to the lines around its error), who reviewed and who is waited for,
+the files with their diffstat, the description and the conversation. The panel follows the cursor and is sized
+by its edge; where the pane is too narrow for both, it has the pane. An issue shows its labels, assignees,
+milestone, sub-issues and the pull request that closes it.
+
+<img src="docs/pull-panel.png" width="720" alt="a pull request beside the list: why it cannot merge, its checks, review and files">
+
+### Reviews, issues and the Inbox
+
+Reviews are the pull requests asked of you, by name or by a team of yours. The Inbox says why each
+notification is there, and `U` marks it read. The card of lists (`g`) finds the pull requests and issues of
+the folder's repository, and typing words offers to search GitHub for them.
+
+<img src="docs/reviews-panel.png" width="360" alt="the reviews asked of you"> <img src="docs/inbox.png" width="360" alt="the Inbox, each notification with its reason">
+
+### The diff of a file
+
+A file of the pull request opens its diff over the pane: the code as it is in the file, coloured by its
+language, the numbers before and after and a mark for each line added or taken away. Selecting and copying
+give the code, not the marks or the numbers. `P` and `N` go to the file before and after.
+
+<img src="docs/diff.png" width="720" alt="the diff of a file">
+
+### Review and comment
+
+`V` opens the review: Comment, Approve or Request changes, your words, and Cmd+Enter to send. `Shift+M`
+writes a comment at the end of a pull request or an issue. These and marking a notification read are the
+only things ghpen writes to GitHub; each is sent once, and if the answer is lost it says so, keeps your words
+and does not send again.
+
+<img src="docs/review-form.png" width="720" alt="the review form: Comment, Approve or Request changes, with the gh command that does the same">
+
+### Work on it
+
+`W` on an open pull request or issue hands it to Claude, Codex or Cursor in a new pane of bateri. Pick the
+agent, whether it works in this folder or in a new worktree, a split or a new tab, and (for a pull request)
+the task: fix the failing checks, resolve the conflicts, address the review comments, review it or continue
+the work. The one that fits is chosen, the ones that do not say why, and your own words end the prompt. The
+agent is given a file with the pull request, the lines of the checks that failed and the conversations that
+are not resolved, marked as written by other people; no agent is let past its questions.
+
+<img src="docs/work-form.png" width="720" alt="Work on: the agent, the folder, the pane, the task and a prompt">
+
+The row of a pull request with an agent on it says so (`Claude, at work`, or stopped), and `Shift+W` takes you
+to its pane. A pull request of another repository leaves "This folder" dim and tells the agent where to find
+the repository; one by someone outside the project says so under Start.
+
+<img src="docs/work-task.png" width="360" alt="the tasks, and why one does not apply"> <img src="docs/started.png" width="360" alt="the pull request handed to an agent: its mark on the line">
+
+`make demo` is the way to try it without touching anything: it runs the pane over a stand-in `gh` with made-up
+pull requests and a stand-in `bateri` that only makes a pane. Open #231 (Enter), press `W`, then Cmd+Enter: the
+stand-in makes the pane, and the row of #231 shows its agent.
+
+### Checks that end
+
+While some of your pull requests have checks running, ghpen asks GitHub for them every half minute with one
+search. When the checks of one end it says so with a toast, the row changes, and you hear a sound
+for passed and another if one failed (and a third when an agent stops). Nothing sounds for
+what ended before you looked, and the trackpad ticks as the pointer goes from one line to another. In
+`make demo` the checks of #88 and #233 end within a dozen seconds of the start. The notifications are asked
+every minute for the dot of their tab, and nothing is asked while GitHub says to wait.
+
+### The command line
+
+`ghpen --text` prints the lists as text in any terminal. `ghpen list [--reviews|--issues] [--json]` prints a
+list with the agent on each line it works on, and `ghpen agent owner/repo#n` goes to that agent's pane. They
+only read; see [docs/cli.md](docs/cli.md). The calls between the page and the program are in
+[docs/calls.md](docs/calls.md).
 
 ## Build
 
@@ -45,7 +122,8 @@ With Rust and `gh`:
 make install                     # builds it and puts it in ~/.local/bin
 make install INSTALL_DIR=~/bin   # or in another folder
 make check                       # the gate: formatting, lints, tests
-make demo                        # a pane over a stand-in gh with made-up pull requests
+make demo                        # a pane over a stand-in gh and bateri with made-up pull requests
+make shots                       # draws the pictures of docs/ from the page, over the same fixtures
 ```
 
 ghpen is licensed under GPL-3.0-or-later.

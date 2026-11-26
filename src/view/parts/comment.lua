@@ -7,6 +7,7 @@
 local kit = require("../lib/kit")
 local commands = require("./commands")
 local compose = require("./compose")
+local feel = require("./feel")
 
 local b, u, SIZE, act = kit.b, kit.u, kit.SIZE, kit.act
 
@@ -59,6 +60,7 @@ function comment.send(info, detail)
 			else
 				C.problems[slot] = err.message or err.code
 			end
+			kit.gather(feel.refused())
 			return true
 		end
 		-- Sent: the words are GitHub's now, the field is another with nothing in it, and the pull request

@@ -11,6 +11,15 @@ statusCheckRollup { state contexts(first: 100) { nodes { __typename \
 
 pub const VIEWER: &str = "query Viewer { viewer { login } }";
 
+/// My open pull requests alone: what is asked while the checks of some of them run, to see them end.
+#[must_use]
+pub fn my_open() -> String {
+    format!(
+        "query MyOpen($open: String!) {{ \
+open: search(query: $open, type: ISSUE, first: 50) {{ nodes {{ ... on PullRequest {{ ...ListPull }} }} }} }} {LIST_PULL}"
+    )
+}
+
 #[must_use]
 pub fn my_pulls() -> String {
     format!(
