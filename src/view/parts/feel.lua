@@ -53,10 +53,10 @@ local function sound(name)
 	return nil
 end
 
--- The parts of a line the pointer can be on: the line of the list, a group's arrow, a check and a file of
--- the panel; and the parts of those that are not named by the line's key but are on a line the pointer
+-- The parts of a line the pointer can be on: the line of the list, a group's arrow, a check, a file and
+-- what an issue is tied to, of the panel; and the parts of those that are not named by the line's key but are on a line the pointer
 -- is already on (an agent's mark, the button that opens a check on GitHub).
-local OF_LINE = { ["row:"] = true, ["arrow:"] = true, ["check:"] = true, ["file:"] = true }
+local OF_LINE = { ["row:"] = true, ["arrow:"] = true, ["check:"] = true, ["file:"] = true, ["linked:"] = true }
 local IN_LINE = { ["agent:"] = true, ["agent-idle:"] = true, ["check-github:"] = true }
 
 -- The key of the line `over` (what `pencere.layout.hit` says is under the pointer) is of, with the kind of

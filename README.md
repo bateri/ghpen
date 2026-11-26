@@ -48,7 +48,8 @@ Enter (or a click) opens it. The merge line says in one sentence why it cannot m
 fail or still run (a failed check unfolds to the lines around its error), who reviewed and who is waited for,
 the files with their diffstat, the description and the conversation. The panel follows the cursor and is sized
 by its edge; where the pane is too narrow for both, it has the pane. An issue shows its labels, assignees,
-milestone, sub-issues and the pull request that closes it. Each conversation on the code that is not resolved
+milestone, sub-issues and the pull request that closes it; a click on one (or `⌘⇧↓`) opens it in the panel.
+Each conversation on the code that is not resolved
 is a block of its own (where it is, who began it, how many answered); `C` goes to the first. What the pointer
 does has a key: `D` opens the diff from the first file, `E` unfolds the lines of a failed check, and `?` writes
 every key once.

@@ -13,7 +13,8 @@
   for, the files with their diffstat, the description and the conversation. A failed check unfolds to the
   lines around its error, not the whole log. The panel follows the cursor, is sized by its edge, and where
   the pane is too narrow for both it has the pane (`j` and `k` go to the next pull request). An issue
-  shows its labels, assignees, milestone, sub-issues and the pull request that closes it.
+  shows its labels, assignees, milestone, sub-issues and the pull request that closes it, and a click on
+  one (or `⌘⇧↓`) opens it in the panel.
 - **The diff of a file.** A file of the pull request opens its diff over the pane: the code as it is in the
   file, coloured by its language, with the numbers before and after and a mark for what was added or
   taken away beside each line, and the added and taken away lines on a ground of their own. Selecting and

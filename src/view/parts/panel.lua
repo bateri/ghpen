@@ -32,8 +32,21 @@ local FOLLOW = 0.18
 -- older than the last is not shown; `logs` the lines of a failed check's log, `folded` which are shown
 -- (both by `id:name`); `width` what the person sized it to; `moves` the cursor's moves when it was
 -- opened (a move after it is the person's, and the panel follows it); `want` the id the cursor has rested
--- on since `want_at`; `updated` when the list last came, as it was seen.
-local P = { open = nil, kept = {}, asks = {}, logs = {}, folded = {}, width = nil, moves = 0, want = nil, want_at = 0, updated = nil }
+-- on since `want_at`; `updated` when the list last came, as it was seen; `serial` numbers the menus of
+-- what an issue is tied to, so that a pick from one that is gone opens nothing.
+local P = {
+	open = nil,
+	kept = {},
+	asks = {},
+	logs = {},
+	folded = {},
+	width = nil,
+	moves = 0,
+	want = nil,
+	want_at = 0,
+	updated = nil,
+	serial = 0,
+}
 panel.state = P
 
 -- --- How wide it is -------------------------------------------------------------------------------
@@ -118,6 +131,10 @@ local function ask(info)
 		held.again = false
 		if result ~= nil then
 			held.status, held.detail, held.error = "ready", result, nil
+			-- (What was opened from the lines of an issue came without its place on GitHub.)
+			if (info.url == nil or info.url == "") and type(result.url) == "string" then
+				info.url = result.url
+			end
 		else
 			held.error = err ~= nil and (err.message or err.code) or "GitHub did not answer"
 			if held.detail == nil then
@@ -173,6 +190,98 @@ function panel.close()
 	end
 end
 act.panel_close = panel.close
+
+-- --- What an issue is tied to ---------------------------------------------------------------------
+
+local LINKED = "linked-menu"
+local TITLE_MOST = 45
+
+-- The issues under the issue open and the pull requests that close it (`issue.links`), or none.
+local function links()
+	local detail = panel.detail()
+	if P.open == nil or P.open.kind ~= "issue" or detail == nil then
+		return {}
+	end
+	return issue.links(detail)
+end
+
+-- How many there are.
+function panel.linked()
+	return #links()
+end
+
+-- Opens the `index`-th of them, as a press on its line does. Where the list holds it, the cursor goes to it
+-- and the panel follows; else it is read beside the list as it is, and stays until the person moves the
+-- cursor (which is still on the issue: Esc, then Enter, opens the issue again). The reply.
+function panel.open_linked(index)
+	local link = links()[index]
+	if link == nil then
+		return true
+	end
+	local item = link.item
+	local id = item.repo .. "#" .. tostring(item.number)
+	local line = list.find(id)
+	if line ~= nil then
+		list.go_to(line.key)
+		panel.show(line.row)
+		return true
+	end
+	panel.show({
+		kind = link.kind == "pull" and "pr" or "issue",
+		id = id,
+		repo = item.repo,
+		number = item.number,
+		title = item.title,
+		state = item.state,
+	})
+	return true
+end
+
+-- A title as a line of a menu has room for it: cut, with the mark, where it is long.
+local function short(title)
+	local length = utf8.len(title)
+	if length == nil or length <= TITLE_MOST then
+		return title
+	end
+	local cut = string.sub(title, 1, utf8.offset(title, TITLE_MOST + 1) - 1)
+	return string.gsub(cut, "%s+$", "") .. "\u{2026}"
+end
+
+-- Opens what the issue open is tied to: the one there is, where there is one; else the host's menu of
+-- them, each with its way (`#225  Count 304s in the usage numbers  · Sub-issue`). The reply.
+function panel.open_links()
+	local all = links()
+	if #all == 0 then
+		return true
+	elseif #all == 1 then
+		return panel.open_linked(1)
+	end
+	P.serial += 1
+	local items = {}
+	for index, link in all do
+		items[#items + 1] = {
+			key = P.serial .. "|" .. index,
+			title = "#" .. tostring(link.item.number) .. "  " .. short(link.item.title) .. "  \u{b7} " .. link.way,
+		}
+	end
+	local where = { at = { x = S.width / 2 - 100, y = S.height / 3 } }
+	if b.layout.bounds("linked:1") ~= nil then
+		where = { near = "linked:1" }
+	end
+	return u:menu(LINKED, items, where) or true
+end
+
+-- What a pick of that menu chose. The reply, or nil where it was not the menu's.
+function panel.action(action)
+	if action.from ~= LINKED or action.kind ~= "menu" then
+		return nil
+	end
+	local serial, index = string.match(action.entry, "^(%d+)|(%d+)$")
+	if serial == nil or tonumber(serial) ~= P.serial then
+		return true
+	end
+	return panel.open_linked(tonumber(index))
+end
 
 -- The reference (`acme/api#231`) of the pull request or the issue the keys are for: the one that is open,
 -- else the one under the cursor. nil where there is none.
@@ -664,6 +773,10 @@ function panel.press(id)
 		return act.work_form()
 	elseif id == "panel-review" and act.review_form ~= nil then
 		return act.review_form()
+	end
+	local linked = string.match(id, "^linked:(%d+)$")
+	if linked ~= nil then
+		return panel.open_linked(tonumber(linked))
 	end
 	local sent = review.press(id, panel.detail())
 	if sent == nil then

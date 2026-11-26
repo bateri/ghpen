@@ -1021,7 +1021,7 @@ fn an_issue_has_its_facts_its_sub_issues_the_pull_request_that_closes_it_and_its
         "Milestone",
         "3.0",
         "Sub-issue",
-        "Pull request",
+        "Development",
         "Add per-key rate limits to the public API",
         "DESCRIPTION",
         "COMMENTS",
@@ -1031,6 +1031,133 @@ fn an_issue_has_its_facts_its_sub_issues_the_pull_request_that_closes_it_and_its
     }
     assert_eq!(gh.times("IssueDetail"), 1);
     assert_eq!(gh.times("IssueLinks"), 1);
+}
+
+/// The titles of the entries of the menu that is open.
+fn menu_titles(page: &Page) -> Vec<String> {
+    page.menu()
+        .expect("a menu is open")
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            pencere_view::MenuEntry::Item { title, .. } => Some(title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn what_an_issue_is_tied_to_opens_in_the_panel_by_a_press_and_by_the_menu_of_its_key() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Count 304s in the usage numbers");
+    // A press on the pull request that closes it opens it beside the issues, which do not hold it.
+    page.click("linked:3").expect("the pull request is pressed");
+    page.wait_for(WITHIN, |page| {
+        page.says("Blocked: 1 check failing, changes requested")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    assert!(page.says("acme/api #231"), "{}", said(&page));
+    assert!(
+        page.says("#218"),
+        "the issues are still beside it: {}",
+        said(&page)
+    );
+    // The lists asked for again do not take it away: the cursor was not moved by the person.
+    let asked = gh.times("MyIssues");
+    page.press("mod+r").expect("refresh");
+    page.wait_for(WITHIN, |_| gh.times("MyIssues") > asked)
+        .expect("the lists are asked again");
+    page.advance(0.6).expect("a moment");
+    assert!(page.says("acme/api #231"), "{}", said(&page));
+    // The keys of one thing are for what the panel shows, not for the issue under the cursor.
+    page.press("mod+shift+i").expect("copy the reference");
+    assert_eq!(page.pasteboard(), Some("acme/api#231"));
+    page.press("shift+o").expect("open on GitHub");
+    assert_eq!(
+        page.links().last().map(String::as_str),
+        Some("https://github.com/acme/api/pull/231")
+    );
+    // Esc closes it; the cursor is still on the issue, and Enter opens it again.
+    page.press("escape").expect("escape");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("The CDN strips them on 304."))
+        .unwrap_or_else(|why| panic!("the issue again: {why:?}: {}", said(&page)));
+    // Its key opens the menu of them all, each with its way; a pick opens that one.
+    page.press("mod+shift+down").expect("the key");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    assert_eq!(
+        menu_titles(&page),
+        vec![
+            "#225  Count 304s in the usage numbers  \u{b7} Sub-issue",
+            "#219  Send Retry-After on 429  \u{b7} Sub-issue",
+            "#231  Add per-key rate limits to the public API  \u{b7} Development",
+        ]
+    );
+    page.pick_titled("#225  Count 304s in the usage numbers  \u{b7} Sub-issue")
+        .expect("the pick");
+    page.wait_for(WITHIN, |page| page.says("The export can take a new column"))
+        .unwrap_or_else(|why| panic!("the sub-issue: {why:?}: {}", said(&page)));
+    assert!(page.says("acme/api #225"), "{}", said(&page));
+    // An issue with nothing under it has nothing for the key.
+    page.press("mod+shift+down").expect("the key");
+    assert!(page.menu().is_none(), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn tab_brings_the_keyboard_to_a_line_an_issue_is_tied_to_and_enter_opens_it() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Count 304s in the usage numbers");
+    // Tab goes by the order the page is written in, from nowhere to the first: as many presses as the
+    // place of the line in that order.
+    let name = pencere_view::Id::named("linked:1");
+    let place = page
+        .laid()
+        .expect("laid out")
+        .focus_order()
+        .iter()
+        .position(|id| *id == name)
+        .unwrap_or_else(|| panic!("the line is not one the keyboard reaches: {}", said(&page)));
+    for _ in 0..=place {
+        page.press("tab").expect("tab");
+    }
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("The export can take a new column"))
+        .unwrap_or_else(|why| panic!("Enter on the line opens it: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn in_a_narrow_pane_what_an_issue_is_tied_to_opens_over_the_list_and_esc_then_enter_bring_the_issue_back()
+ {
+    let (_gh, _session, mut page) = open_lists(PANE);
+    page.press("4").expect("4");
+    page.wait_for(WITHIN, |page| page.says("#224"))
+        .expect("the issues are there");
+    open_panel(&mut page, "#224", "Milestone");
+    page.press("mod+shift+down").expect("the key");
+    page.wait_for(WITHIN, |page| page.menu().is_some())
+        .unwrap_or_else(|why| panic!("the menu: {why:?}: {}", said(&page)));
+    page.pick_titled("#231  Add per-key rate limits to the public API  \u{b7} Development")
+        .expect("the pick");
+    page.wait_for(WITHIN, |page| page.says("acme/api #231"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| {
+        page.says("#218") && !page.says("acme/api #231")
+    })
+    .unwrap_or_else(|why| panic!("the list: {why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("acme/api #224"))
+        .unwrap_or_else(|why| panic!("the issue again: {why:?}: {}", said(&page)));
 }
 
 #[test]

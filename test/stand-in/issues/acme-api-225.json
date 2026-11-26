@@ -1,0 +1,49 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_api_225",
+    "number": 225,
+    "title": "Count 304s in the usage numbers",
+    "url": "https://github.com/acme/api/issues/225",
+    "body": "The usage page counts 200s only. A client that caches well looks idle there.\n\n- Count a 304 as a request in the usage numbers\n- Keep it apart from 200s in the export",
+    "closed": false,
+    "createdAt": "2026-11-07T10:00:00Z",
+    "authorAssociation": "MEMBER",
+    "author": {
+     "login": "ada"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "api",
+       "color": "0075ca"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": {
+     "title": "3.0"
+    },
+    "status": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "mert"
+       },
+       "createdAt": "2026-11-08T11:00:00Z",
+       "body": "The export can take a new column, nothing reads it by position."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

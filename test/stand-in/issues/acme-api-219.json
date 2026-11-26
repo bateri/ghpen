@@ -1,0 +1,53 @@
+{
+ "data": {
+  "repository": {
+   "issue": {
+    "id": "I_acme_api_219",
+    "number": 219,
+    "title": "Send Retry-After on 429",
+    "url": "https://github.com/acme/api/issues/219",
+    "body": "A 429 says nothing of when to try again, so clients retry at once.\n\n- `Retry-After` in seconds on every 429",
+    "closed": true,
+    "createdAt": "2026-11-02T09:00:00Z",
+    "authorAssociation": "MEMBER",
+    "author": {
+     "login": "lena"
+    },
+    "labels": {
+     "nodes": [
+      {
+       "name": "bug",
+       "color": "d73a4a"
+      },
+      {
+       "name": "api",
+       "color": "0075ca"
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "login": "ada"
+      }
+     ]
+    },
+    "milestone": {
+     "title": "3.0"
+    },
+    "status": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "login": "ada"
+       },
+       "createdAt": "2026-11-04T15:00:00Z",
+       "body": "Shipped in 2.9."
+      }
+     ]
+    }
+   }
+  }
+ }
+}

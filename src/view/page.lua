@@ -133,15 +133,34 @@ local function current_row()
 	local item = list.current()
 	return item ~= nil and item.kind == "row" and item.row or nil
 end
+-- What the keys of one thing (Open on GitHub, the copies) are for: the pull request or the issue open in
+-- the panel, which may be one an issue is tied to and the list does not hold; else the row under the
+-- cursor. Its reference (`acme/api#231`) and its place on GitHub, or nil.
+local function subject()
+	local info = panel.info()
+	if info ~= nil and info.number ~= nil and info.kind ~= "note" then
+		return { id = info.repo .. "#" .. tostring(info.number), url = info.url or "" }
+	end
+	local row = current_row()
+	if row == nil then
+		return nil
+	end
+	local id = row.number ~= nil and (row.repo .. "#" .. tostring(row.number)) or row.id
+	return { id = id, url = row.url or "" }
+end
 commands.when.single = function()
-	return commands.when.list() and current_row() ~= nil
+	return commands.when.list() and subject() ~= nil
 end
 commands.when.linkable = function()
 	if S.screen == "diff" then
 		return commands.when.diffing() and diff.url() ~= nil
 	end
-	local row = current_row()
-	return commands.when.list() and row ~= nil and row.url ~= nil and row.url ~= "" and not head.typing()
+	local one = subject()
+	return commands.when.list() and one ~= nil and one.url ~= "" and not head.typing()
+end
+-- An issue open that has sub-issues or pull requests that close it.
+commands.when.linked = function()
+	return commands.when.detailed() and panel.linked() > 0
 end
 -- A notification that is unread, under the cursor of the Inbox.
 commands.when.unread = function()
@@ -228,8 +247,10 @@ local function command(id)
 			local url = diff.url()
 			return url ~= nil and { link = url } or true
 		end
-		local row = current_row()
-		return row ~= nil and { link = row.url } or true
+		local one = subject()
+		return one ~= nil and one.url ~= "" and { link = one.url } or true
+	elseif id == "linked" then
+		return panel.open_links()
 	elseif id == "review" then
 		return act.review_form()
 	elseif id == "review_send" then
@@ -257,11 +278,11 @@ local function command(id)
 	elseif id == "diff_close" then
 		return diff.close()
 	elseif id == "copy_id" then
-		local row = current_row()
-		return row ~= nil and { copy = row.id } or true
+		local one = subject()
+		return one ~= nil and { copy = one.id } or true
 	elseif id == "copy_link" then
-		local row = current_row()
-		return row ~= nil and row.url ~= "" and { copy = row.url } or true
+		local one = subject()
+		return one ~= nil and one.url ~= "" and { copy = one.url } or true
 	elseif id == "lists" then
 		lists.show()
 	elseif id == "list_mine" then
@@ -550,6 +571,9 @@ local function on_action(action)
 	end
 	if reply == nil then
 		reply = help.action(action)
+	end
+	if reply == nil then
+		reply = panel.action(action)
 	end
 	if reply ~= nil then
 		return reply

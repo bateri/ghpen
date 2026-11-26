@@ -136,6 +136,7 @@ const BUTTONS: &[(&str, &str)] = &[
     ("tab:", "list_mine"),
     ("check:", "check_lines"),
     ("file:", "diff_open"),
+    ("linked:", "linked"),
     ("panel-unresolved", "conversation"),
     ("agent:", "go_to_agent"),
 ];
@@ -203,6 +204,11 @@ const PRESSABLES: &[(&str, usize, &str)] = &[
         "parts/pull.lua",
         3,
         "a check (E), the unresolved conversations (C), a file (D)",
+    ),
+    (
+        "parts/issue.lua",
+        1,
+        "a sub-issue or a pull request of an issue (the menu of them)",
     ),
     ("parts/review.lua", 1, "the verdict, a choice of the form"),
     (

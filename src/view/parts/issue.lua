@@ -6,7 +6,7 @@ local icons = require("./icons")
 local pull = require("./pull")
 local words = require("./words")
 
-local b, SIZE = kit.b, kit.SIZE
+local b, u, SIZE = kit.b, kit.u, kit.SIZE
 
 local issue = {}
 
@@ -24,12 +24,28 @@ local function field(name, content)
 		:child(content)
 end
 
--- The line of an issue or a pull request that is of this one: its shape, its number and its title.
-local function related(name, item, kind)
-	local state = item.state
-	local mark = kind == "pull" and icons.pull(state) or icons.issue(state == "closed")
+-- What the issue is tied to, in the order the panel tells them: the issues under it, then the pull
+-- requests that close it. Each `{ way, kind, item }`; the n-th is the line `linked:n`, which opens it.
+function issue.links(d)
+	local out = {}
+	for _, item in d.subIssues or {} do
+		out[#out + 1] = { way = "Sub-issue", kind = "issue", item = item }
+	end
+	for _, item in d.pulls or {} do
+		out[#out + 1] = { way = "Development", kind = "pull", item = item }
+	end
+	return out
+end
+
+-- The line of an issue or a pull request that is tied to this one: how, its shape, its number and its
+-- title. A press opens it in the panel.
+local function related(link, index)
+	local item = link.item
+	local mark = link.kind == "pull" and icons.pull(item.state) or icons.issue(item.state == "closed")
+	local id = "linked:" .. index
+	kit.buttons[id] = true
 	return field(
-		name,
+		link.way,
 		b.div()
 			:row()
 			:items_center()
@@ -40,6 +56,17 @@ local function related(name, item, kind)
 			:child(b.text("#" .. item.number):color("dim"):no_shrink())
 			:child(b.text(item.title):truncate():min_w(0))
 	)
+		-- (Its ground stands out past the words, which stay under the other fields'.)
+		:px(8)
+		:ml(-8)
+		:mr(-8)
+		:rounded(6)
+		:press(id)
+		:focusable()
+		:role("button")
+		:label(link.way .. " #" .. item.number .. ", " .. item.title)
+		:bg(u:hovered(id) and b.alpha("foreground", 0.07) or nil)
+		:border(1, u:focus_visible(id) and u.theme.ring or u.theme.clear)
 end
 
 local function labels(list)
@@ -77,15 +104,13 @@ function issue.facts(d)
 end
 
 local function links(d)
-	if #d.subIssues == 0 and #d.pulls == 0 then
+	local all = issue.links(d)
+	if #all == 0 then
 		return nil
 	end
 	local box = b.div():col():no_shrink()
-	for _, item in d.subIssues do
-		box:child(related("Sub-issue", item, "issue"))
-	end
-	for _, item in d.pulls do
-		box:child(related("Pull request", item, "pull"))
+	for index, link in all do
+		box:child(related(link, index))
 	end
 	return box
 end

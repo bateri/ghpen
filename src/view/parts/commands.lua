@@ -22,6 +22,7 @@ local TABLE = {
 	{ id = "diff_next", title = "Next file", group = "Diff", keys = { "n" }, when = "diffing" },
 	-- (Esc is one line of the card, Go back.)
 	{ id = "diff_close", title = "Back to the pull request", group = "Diff", keys = { "escape" }, when = "diffing", card = false },
+	{ id = "linked", title = "Open a sub-issue or a pull request of the issue", group = "Pull request", keys = { "mod+shift+down" }, when = "linked" },
 	{ id = "conversation", title = "Go to the unresolved conversations", group = "Pull request", keys = { "c" }, when = "detailed" },
 	{ id = "diff_open", title = "Show the diff, from the first file", group = "Pull request", keys = { "d" }, when = "filed" },
 	{ id = "check_lines", title = "Show the lines of a failed check, one after the other", group = "Pull request", keys = { "e" }, when = "failing" },
