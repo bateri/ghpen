@@ -660,7 +660,7 @@ impl Session {
         let mut issue = self.noted(answer)?;
         // (Whether the person is on it is told here, where their id is held.)
         issue.assigned = self
-            .viewer_id()
+            .person_id()
             .is_some_and(|me| issue.assignee_ids.contains(&me));
         Ok(issue)
     }
@@ -832,6 +832,28 @@ impl Session {
     #[must_use]
     pub fn viewer_id(&self) -> Option<String> {
         self.state().viewer_id.clone()
+    }
+
+    /// GitHub's id of the person, asked of GitHub now where the first look at `gh` did not get it (GitHub
+    /// asked to wait, or failed, or has not answered yet): a refresh asks for the lists, not for who the
+    /// person is. `None` where GitHub still does not say.
+    #[must_use]
+    pub fn person_id(&self) -> Option<String> {
+        if let Some(id) = self.viewer_id() {
+            return Some(id);
+        }
+        let (login, id) = self.shared.client.who(&|| false).ok()?;
+        let mut state = self.state();
+        if state.viewer_id.is_none() {
+            state.viewer_id.clone_from(&id);
+        }
+        if state.login.is_none() {
+            state.login = Some(login);
+            state.generation += 1;
+            drop(state);
+            self.shared.changed.notify_all();
+        }
+        id
     }
 
     /// The issue as My issues holds it, where it is one of them.
@@ -1980,6 +2002,25 @@ mod tests {
             // The count of the button is of what is open.
             assert_eq!(session.state().mine.data.as_ref().unwrap().open.len(), 8);
             assert_eq!(session.state().expected.len(), 3);
+        }
+
+        #[test]
+        fn where_the_first_look_did_not_say_who_the_person_is_a_write_asks_github_again() {
+            // (The first look was told to wait: a refresh asks for the lists, not for the person.)
+            let gh = Canned::new(Mode::Fine);
+            let (fresh, _) = session(&gh);
+            assert_eq!(fresh.viewer_id(), None);
+            assert_eq!(fresh.person_id().as_deref(), Some("U_kgDOada"));
+            assert_eq!(fresh.state().login.as_deref(), Some("ada"));
+            // Held now: GitHub is not asked again.
+            let asked = gh.runs().len();
+            assert_eq!(fresh.person_id().as_deref(), Some("U_kgDOada"));
+            assert_eq!(gh.runs().len(), asked);
+            // Where GitHub still does not say, there is none, and the write says to try again.
+            let waiting = Canned::new(Mode::Fine);
+            let (told_to_wait, _) = session(&waiting);
+            waiting.set_mode(Mode::RateLimited);
+            assert_eq!(told_to_wait.person_id(), None);
         }
 
         #[test]

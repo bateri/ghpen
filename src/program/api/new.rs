@@ -102,7 +102,7 @@ fn create_issue(session: &Session, params: Create) -> Result<Made, Failure> {
         )));
     }
     let person = if params.assign {
-        Some(session.viewer_id().ok_or_else(|| {
+        Some(session.person_id().ok_or_else(|| {
             Failure::Unavailable(
                 "GitHub has not said who you are yet; try again in a moment".to_owned(),
             )

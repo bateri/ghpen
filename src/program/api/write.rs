@@ -272,7 +272,7 @@ struct AssignMe {
 
 /// The id of the person themselves, which only the program holds: the page names no one.
 fn me(session: &Session) -> Result<String, Failure> {
-    session.viewer_id().ok_or_else(|| {
+    session.person_id().ok_or_else(|| {
         Failure::Unavailable(
             "GitHub has not said who you are yet; try again in a moment".to_owned(),
         )
