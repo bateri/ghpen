@@ -19,7 +19,8 @@
     "assignees": {
      "nodes": [
       {
-       "login": "ada"
+       "login": "ada",
+       "id": "U_kgDOada"
       }
      ]
     },
@@ -27,7 +28,9 @@
     "status": null,
     "comments": {
      "nodes": []
-    }
+    },
+    "viewerCanClose": true,
+    "viewerCanReopen": false
    }
   }
  }

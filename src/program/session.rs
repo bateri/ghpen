@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
+use crate::expect::{self, Change, Expected, Fresh};
 use crate::github::exec::Gh;
 use crate::github::log;
 use crate::github::read::{self, Mine, Reviewing};
@@ -176,6 +177,8 @@ pub struct State {
     pub generation: u64,
     pub link: Option<Link>,
     pub login: Option<String>,
+    /// GitHub's id of the person (what assigning them takes), where it told it.
+    pub viewer_id: Option<String>,
     pub mine: Slot<Mine>,
     pub reviews: Slot<Reviewing>,
     pub issues: Slot<Vec<Issue>>,
@@ -198,6 +201,8 @@ pub struct State {
     /// A notification was marked read while the notifications were being asked for: what comes may have
     /// been made before it, so they are asked for once more.
     pub inbox_stale: bool,
+    /// What the person wrote that GitHub's lists may not say yet (`expect.rs`).
+    pub expected: Vec<Expected>,
 }
 
 /// A pull request of the person's whose checks were running and have ended.
@@ -360,6 +365,16 @@ impl Session {
     pub fn with_inbox_poll(mut self, every: Duration) -> Self {
         if let Some(shared) = Arc::get_mut(&mut self.shared) {
             shared.inbox_every = every;
+        }
+        self
+    }
+
+    /// The same, with the clock at what `clock` says (seconds since the epoch): a test's.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.clock = Box::new(clock);
         }
         self
     }
@@ -637,7 +652,12 @@ impl Session {
     /// The words that say why not.
     pub fn issue(&self, repo: &str, number: u64) -> Result<IssueDetail, String> {
         let answer = self.shared.client.issue(repo, number, &|| false);
-        self.noted(answer)
+        let mut issue = self.noted(answer)?;
+        // (Whether the person is on it is told here, where their id is held.)
+        issue.assigned = self
+            .viewer_id()
+            .is_some_and(|me| issue.assignee_ids.contains(&me));
+        Ok(issue)
     }
 
     /// The discussion `number` of `repo`.
@@ -660,25 +680,29 @@ impl Session {
         self.noted(answer)
     }
 
-    /// Makes one of the three writes (`github/write.rs`). Once: where the answer is lost nothing is sent
-    /// again, and the words say so.
+    /// Makes one of the writes there are (`github/write.rs`). Once: where the answer is lost nothing is
+    /// sent again, and the words say so. Where it was made, `change` (what the lists are to show of it)
+    /// is put on what is held at once and kept until GitHub's lists say the same (`expect.rs`); where
+    /// it was lost it is not: nothing says it was made.
     ///
     /// # Errors
     ///
     /// Why it was not made, or that it may have been.
-    pub fn write(&self, write: &Write<'_>) -> Result<(), WriteError> {
+    pub fn write(&self, write: &Write<'_>, change: Option<Change>) -> Result<(), WriteError> {
         match self.shared.client.write(write) {
             Ok(()) => {
-                if let Write::MarkRead { thread } = *write {
-                    // (The notification is read here at once: the list does not wait for GitHub to say
-                    // it again, and the dot goes out with the last unread one.)
+                if let Some(change) = change {
+                    let at = (self.shared.clock)();
                     let mut state = self.state();
-                    state.inbox_stale |= state.inbox.loading;
-                    if let Some(notes) = state.inbox.data.as_mut() {
-                        for note in notes.iter_mut().filter(|note| note.id == thread) {
-                            note.unread = false;
-                        }
+                    // (What is being asked for now was asked before it: it is asked for once more.)
+                    if matches!(
+                        change,
+                        Change::NoteRead { .. } | Change::NoteDone { .. } | Change::AllRead { .. }
+                    ) {
+                        state.inbox_stale |= state.inbox.loading;
                     }
+                    expect::apply(&mut state, &change);
+                    state.expected.push(Expected { change, at });
                     state.generation += 1;
                 }
                 self.shared.changed.notify_all();
@@ -690,6 +714,23 @@ impl Session {
                 self.noted::<()>(Err(problem)).err().unwrap_or_default(),
             )),
         }
+    }
+
+    /// GitHub's id of the person, where it has been told: what takes them onto an issue or off it.
+    #[must_use]
+    pub fn viewer_id(&self) -> Option<String> {
+        self.state().viewer_id.clone()
+    }
+
+    /// The issue as My issues holds it, where it is one of them.
+    #[must_use]
+    pub fn issue_row(&self, repo: &str, number: u64) -> Option<Issue> {
+        self.state().issues.data.as_ref().and_then(|issues| {
+            issues
+                .iter()
+                .find(|issue| issue.repo == repo && issue.number == number)
+                .cloned()
+        })
     }
 
     /// The part of the log of the job `job` of `repo` that says what went wrong.
@@ -939,8 +980,9 @@ fn connect(shared: &Arc<Shared>) {
         set(Link::Missing, None);
         return;
     }
-    match shared.client.viewer(&|| false) {
-        Ok(login) => {
+    match shared.client.who(&|| false) {
+        Ok((login, id)) => {
+            lock(&shared.state).viewer_id = id;
             set(Link::Ready, Some(login));
             refresh_lists(shared);
         }
@@ -1091,9 +1133,11 @@ fn merge_open(shared: &Arc<Shared>, open: Vec<Pull>) {
     if let Some(held) = state.mine.data.as_mut() {
         held.open = open;
     }
+    let now = (shared.clock)();
     state.mine.at = Some(Instant::now());
-    state.mine.at_epoch = Some((shared.clock)());
+    state.mine.at_epoch = Some(now);
     state.note_ended(ended);
+    expect::reconcile(&mut state, Fresh::MineOpen, now);
     state.generation += 1;
     drop(state);
     shared.changed.notify_all();
@@ -1266,7 +1310,10 @@ fn load(shared: &Shared, list: List) -> Result<Loaded, Problem> {
             read::reviewing(&data).map(Loaded::Reviews)
         }
         List::Issues => {
-            let variables = json!({ "query": queries::search::assigned_issues() });
+            let variables = json!({
+                "query": queries::search::assigned_issues(),
+                "closed": queries::search::closed_issues(&since),
+            });
             let data = client.graphql("MyIssues", queries::MY_ISSUES, &variables, &never)?;
             read::issues(&data).map(Loaded::Issues)
         }
@@ -1301,12 +1348,20 @@ fn settle(shared: &Arc<Shared>, list: List, answer: Result<Loaded, Problem>) {
                     .unwrap_or_default();
                 state.note_ended(ended);
                 put!(mine, value);
+                expect::reconcile(&mut state, Fresh::Mine, epoch);
             }
-            Ok(Loaded::Reviews(value)) => put!(reviews, value),
-            Ok(Loaded::Issues(value)) => put!(issues, value),
+            Ok(Loaded::Reviews(value)) => {
+                put!(reviews, value);
+                expect::reconcile(&mut state, Fresh::Reviews, epoch);
+            }
+            Ok(Loaded::Issues(value)) => {
+                put!(issues, value);
+                expect::reconcile(&mut state, Fresh::Issues, epoch);
+            }
             Ok(Loaded::Inbox(value)) => {
                 again = std::mem::take(&mut state.inbox_stale);
                 put!(inbox, value);
+                expect::reconcile(&mut state, Fresh::Inbox, epoch);
             }
             Err(problem) => {
                 let words = problem.words();
@@ -1520,11 +1575,18 @@ mod tests {
             Duration::from_secs(3600),
         );
         // A marking with nothing being asked for leaves nothing to ask again.
-        session.write(&Write::MarkRead { thread: "1001" }).unwrap();
+        let read = |thread: &str| Change::NoteRead {
+            thread: thread.to_owned(),
+        };
+        session
+            .write(&Write::MarkRead { thread: "1001" }, Some(read("1001")))
+            .unwrap();
         assert!(!session.state().inbox_stale);
         // One while they are asked for does: what comes was asked for before it.
         session.state().inbox.loading = true;
-        session.write(&Write::MarkRead { thread: "1002" }).unwrap();
+        session
+            .write(&Write::MarkRead { thread: "1002" }, Some(read("1002")))
+            .unwrap();
         assert!(session.state().inbox_stale);
         settle(&session.shared, List::Inbox, Ok(Loaded::Inbox(Vec::new())));
         let until = Instant::now() + Duration::from_secs(10);
@@ -1620,5 +1682,275 @@ mod tests {
         assert_eq!(session.tidy(), 1);
         assert!(!file.exists());
         assert!(session.state().contexts.is_empty());
+    }
+
+    mod written {
+        use super::*;
+        use crate::expect::PullTo;
+        use crate::github::write::{Method, Reason};
+        use crate::page_tests::{Canned, Mode, Writes};
+        use crate::session::List;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        const START: u64 = 1_795_000_000;
+        const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+        fn session(gh: &Arc<Canned>) -> (Session, Arc<AtomicU64>) {
+            let clock = Arc::new(AtomicU64::new(START));
+            let seen = Arc::clone(&clock);
+            let session = Session::new(
+                Arc::clone(gh) as Arc<dyn Gh>,
+                Paths { state: None },
+                Setup {
+                    path: Vec::new(),
+                    in_bateri: false,
+                    folder: None,
+                },
+                Arc::new(NoRunner),
+                Duration::from_secs(3600),
+            )
+            .with_clock(move || seen.load(Ordering::SeqCst));
+            for list in [List::Mine, List::Reviews, List::Issues, List::Inbox] {
+                ask(&session, list);
+            }
+            (session, clock)
+        }
+
+        /// The list asked for and put, as a thread of the program does.
+        fn ask(session: &Session, list: List) {
+            let answer = load(&session.shared, list);
+            settle(&session.shared, list, answer);
+        }
+
+        fn issue(session: &Session, number: u64) -> Option<bool> {
+            let state = session.state();
+            let issues = state.issues.data.as_ref().unwrap();
+            issues
+                .iter()
+                .find(|issue| issue.number == number)
+                .map(|issue| issue.closed)
+        }
+
+        fn pull(session: &Session, number: u64) -> Option<(crate::model::pull::State, bool)> {
+            let state = session.state();
+            let mine = state.mine.data.as_ref().unwrap();
+            mine.open
+                .iter()
+                .chain(&mine.merged)
+                .chain(&mine.closed)
+                .find(|pull| pull.number == number)
+                .map(|pull| (pull.state, pull.draft))
+        }
+
+        fn unread(session: &Session) -> Vec<String> {
+            let state = session.state();
+            let notes = state.inbox.data.as_ref().unwrap();
+            notes
+                .iter()
+                .filter(|note| note.unread)
+                .map(|note| note.id.clone())
+                .collect()
+        }
+
+        fn close(session: &Session, number: u64, id: &str) -> Result<(), WriteError> {
+            let change = Change::Issue {
+                repo: "acme/api".to_owned(),
+                number,
+                closed: true,
+                row: session.issue_row("acme/api", number),
+            };
+            session.write(
+                &Write::CloseIssue {
+                    issue: id,
+                    reason: Reason::Completed,
+                },
+                Some(change),
+            )
+        }
+
+        #[test]
+        fn a_closed_issue_is_closed_in_the_list_at_once_and_while_the_index_says_it_is_open() {
+            let gh = Canned::new(Mode::Fine);
+            gh.lag();
+            let (session, clock) = session(&gh);
+            assert_eq!(issue(&session, 224), Some(false));
+            close(&session, 224, "I_acme_api_224").unwrap();
+            assert_eq!(issue(&session, 224), Some(true));
+            // The asking that comes says it is open (the index of the search is behind): the record wins.
+            ask(&session, List::Issues);
+            assert_eq!(issue(&session, 224), Some(true));
+            assert_eq!(session.state().expected.len(), 1);
+            // The groups, the number the button says: made from the same list.
+            let state = session.state();
+            let issues = state.issues.data.as_ref().unwrap();
+            let groups = crate::model::groups::issues(issues);
+            assert_eq!(groups.last().unwrap().name, "Closed");
+            assert_eq!(groups.last().unwrap().rows[0].number, 224);
+            assert_eq!(issues.iter().filter(|issue| !issue.closed).count(), 5);
+            drop(state);
+            // Two minutes on, the list is GitHub's again.
+            clock.fetch_add(crate::expect::KEEP_SECONDS, Ordering::SeqCst);
+            ask(&session, List::Issues);
+            assert_eq!(issue(&session, 224), Some(false));
+            assert!(session.state().expected.is_empty());
+        }
+
+        #[test]
+        fn a_record_is_done_with_where_the_list_says_the_same() {
+            let gh = Canned::new(Mode::Fine);
+            let (session, _) = session(&gh);
+            close(&session, 224, "I_acme_api_224").unwrap();
+            assert_eq!(session.state().expected.len(), 1);
+            // GitHub's own answer now says it is closed (the fixture shows what the write did).
+            ask(&session, List::Issues);
+            assert_eq!(issue(&session, 224), Some(true));
+            assert!(session.state().expected.is_empty());
+        }
+
+        #[test]
+        fn a_pull_request_merged_or_made_ready_is_so_in_the_list_whatever_the_index_says() {
+            let gh = Canned::new(Mode::Fine);
+            gh.lag();
+            let (session, _) = session(&gh);
+            use crate::model::pull::State;
+            assert_eq!(pull(&session, 231), Some((State::Open, false)));
+            let merge = |number: u64, id: &str| {
+                session.write(
+                    &Write::MergePull {
+                        pull: id,
+                        method: Method::Squash,
+                        head: HEAD,
+                    },
+                    Some(Change::Pull {
+                        repo: "acme/api".to_owned(),
+                        number,
+                        to: PullTo::Merged,
+                    }),
+                )
+            };
+            merge(231, "PR_acme_api_231").unwrap();
+            session
+                .write(
+                    &Write::ReadyPull {
+                        pull: "PR_acme_api_233",
+                    },
+                    Some(Change::Pull {
+                        repo: "acme/api".to_owned(),
+                        number: 233,
+                        to: PullTo::Ready,
+                    }),
+                )
+                .unwrap();
+            session
+                .write(
+                    &Write::ClosePull {
+                        pull: "PR_acme_api_226",
+                    },
+                    Some(Change::Pull {
+                        repo: "acme/api".to_owned(),
+                        number: 226,
+                        to: PullTo::Closed,
+                    }),
+                )
+                .unwrap();
+            ask(&session, List::Mine);
+            assert_eq!(pull(&session, 231), Some((State::Merged, false)));
+            assert_eq!(pull(&session, 233), Some((State::Open, false)));
+            assert_eq!(pull(&session, 226), Some((State::Closed, false)));
+            // The look at the open ones alone, while checks run, does not undo it either.
+            let open = {
+                let mut open = session.state().mine.data.as_ref().unwrap().open.clone();
+                open.retain(|pull| pull.number != 231 && pull.number != 226);
+                open
+            };
+            merge_open(&session.shared, open);
+            assert_eq!(pull(&session, 233), Some((State::Open, false)));
+            // The count of the button is of what is open.
+            assert_eq!(session.state().mine.data.as_ref().unwrap().open.len(), 8);
+            assert_eq!(session.state().expected.len(), 3);
+        }
+
+        #[test]
+        fn taken_off_an_issue_it_leaves_the_list_and_a_notification_done_leaves_the_inbox() {
+            let gh = Canned::new(Mode::Fine);
+            gh.lag();
+            let (session, _) = session(&gh);
+            session.state().viewer_id = Some("U_kgDOada".to_owned());
+            session
+                .write(
+                    &Write::Unassign {
+                        subject: "I_acme_web_143",
+                        person: "U_kgDOada",
+                    },
+                    Some(Change::Unassigned {
+                        repo: "acme/web".to_owned(),
+                        number: 143,
+                    }),
+                )
+                .unwrap();
+            ask(&session, List::Issues);
+            assert_eq!(issue(&session, 143), None);
+            session
+                .write(
+                    &Write::Done { thread: "1001" },
+                    Some(Change::NoteDone {
+                        thread: "1001".to_owned(),
+                    }),
+                )
+                .unwrap();
+            ask(&session, List::Inbox);
+            assert_eq!(unread(&session), ["1002", "1003", "1004"]);
+            assert!(
+                !session
+                    .state()
+                    .inbox
+                    .data
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|note| note.id == "1001")
+            );
+        }
+
+        #[test]
+        fn every_notification_up_to_the_moment_is_read_and_the_ones_after_it_are_not() {
+            let gh = Canned::new(Mode::Fine);
+            gh.lag();
+            let (session, _) = session(&gh);
+            // The Inbox came at a moment: the notifications updated after it are not read by this.
+            let upto = "2026-11-09T12:00:00Z";
+            session
+                .write(
+                    &Write::MarkAllRead { at: upto },
+                    Some(Change::AllRead {
+                        upto: upto.to_owned(),
+                    }),
+                )
+                .unwrap();
+            assert_eq!(unread(&session), ["1001", "1002"]);
+            ask(&session, List::Inbox);
+            assert_eq!(unread(&session), ["1001", "1002"]);
+        }
+
+        #[test]
+        fn a_write_that_was_lost_or_refused_changes_no_list_and_is_not_sent_again() {
+            let gh = Canned::new(Mode::Fine);
+            let (session, _) = session(&gh);
+            let before = gh.runs().len();
+            gh.set_writes(Writes::Lost);
+            assert!(matches!(
+                close(&session, 224, "I_acme_api_224"),
+                Err(WriteError::Lost(_))
+            ));
+            gh.set_writes(Writes::Refused);
+            assert!(matches!(
+                close(&session, 224, "I_acme_api_224"),
+                Err(WriteError::Refused(_))
+            ));
+            assert_eq!(issue(&session, 224), Some(false));
+            assert!(session.state().expected.is_empty());
+            // One run for each of the two (nothing sent again by the program).
+            assert_eq!(gh.runs().len(), before + 2);
+        }
     }
 }

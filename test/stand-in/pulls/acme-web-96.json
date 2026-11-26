@@ -105,8 +105,16 @@
        "body": ""
       }
      ]
-    }
-   }
+    },
+    "headRefOid": "141e01a89a4aceecc25ef33dab3a66b93795614a",
+    "viewerCanClose": true,
+    "viewerCanReopen": false
+   },
+   "viewerPermission": "WRITE",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "viewerDefaultMergeMethod": "SQUASH"
   }
  }
 }

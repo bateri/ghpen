@@ -299,6 +299,9 @@ struct RawIssue {
 #[derive(Debug, Deserialize)]
 struct MyIssuesData {
     search: Search,
+    /// The ones closed lately, where they were asked for.
+    #[serde(default)]
+    closed: Option<Search>,
 }
 
 /// # Errors
@@ -307,7 +310,12 @@ struct MyIssuesData {
 pub fn issues(data: &Value) -> Result<Vec<Issue>, Problem> {
     let data: MyIssuesData = from(data)?;
     let mut issues = Vec::new();
-    for node in &data.search.nodes {
+    let nodes = data
+        .search
+        .nodes
+        .iter()
+        .chain(data.closed.iter().flat_map(|closed| &closed.nodes));
+    for node in nodes {
         if node.get("number").is_none() {
             continue;
         }
@@ -341,17 +349,25 @@ pub fn issues(data: &Value) -> Result<Vec<Issue>, Problem> {
 
 #[derive(Debug, Deserialize)]
 struct Viewer {
-    viewer: Actor,
+    viewer: Me,
 }
 
-/// The login of the person `gh` is signed in as.
+#[derive(Debug, Deserialize)]
+struct Me {
+    login: String,
+    /// Left out where an answer has none (an older stand-in): assigning is then not possible.
+    #[serde(default)]
+    id: Option<String>,
+}
+
+/// The login of the person `gh` is signed in as, and GitHub's id of them.
 ///
 /// # Errors
 ///
 /// GitHub told what is not read.
-pub fn viewer(data: &Value) -> Result<String, Problem> {
+pub fn viewer(data: &Value) -> Result<(String, Option<String>), Problem> {
     let data: Viewer = from(data)?;
-    Ok(data.viewer.login)
+    Ok((data.viewer.login, data.viewer.id))
 }
 
 #[derive(Debug, Deserialize)]

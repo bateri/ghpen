@@ -28,7 +28,8 @@
     "assignees": {
      "nodes": [
       {
-       "login": "ada"
+       "login": "ada",
+       "id": "U_kgDOada"
       }
      ]
     },
@@ -46,7 +47,10 @@
        "body": "Shipped in 2.9."
       }
      ]
-    }
+    },
+    "viewerCanClose": false,
+    "viewerCanReopen": true,
+    "stateReason": "COMPLETED"
    }
   }
  }

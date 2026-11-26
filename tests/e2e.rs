@@ -283,7 +283,7 @@ fn the_diff_call_reads_one_file_of_the_list_of_files_and_the_path_is_never_an_ar
 }
 
 #[test]
-fn the_three_writes_are_made_once_each_and_nothing_else_is_written() {
+fn every_write_is_made_once_and_nothing_the_list_does_not_name_is_written() {
     let home = Home::new();
     let heard = home.ask(
         &Script::new()
@@ -313,17 +313,56 @@ fn the_three_writes_are_made_once_each_and_nothing_else_is_written() {
             .call("comment", json!({ "id": "PR_kwDOABCD1234", "body": "" }))
             .call("comment", json!({ "id": "a; rm -rf /", "body": "x" }))
             .call("mark_read", json!({ "thread": "../1" }))
-            .call("mark_read", json!({ "thread": "1", "all": true })),
+            .call("mark_read", json!({ "thread": "1", "all": true }))
+            // The writes that finish what a list shows (10 to 17), each once.
+            .call("done", json!({ "thread": "9002" }))
+            .call("mark_all_read", json!({ "at": 1_700_000_000_u64 }))
+            .call(
+                "close_issue",
+                json!({ "id": "I_kwDOABCD1", "repo": "acme/api", "number": 224, "reason": "not-planned" }),
+            )
+            .call(
+                "reopen_issue",
+                json!({ "id": "I_kwDOABCD1", "repo": "acme/api", "number": 224 }),
+            )
+            .call(
+                "close_pull",
+                json!({ "id": "PR_kwDOABCD1234", "repo": "acme/api", "number": 231 }),
+            )
+            .call(
+                "reopen_pull",
+                json!({ "id": "PR_kwDOABCD1234", "repo": "acme/api", "number": 231 }),
+            )
+            .call(
+                "ready_pull",
+                json!({ "id": "PR_kwDOABCD1234", "repo": "acme/api", "number": 231 }),
+            )
+            .call(
+                "merge_pull",
+                json!({ "id": "PR_kwDOABCD1234", "repo": "acme/api", "number": 231, "method": "squash", "head": "0123456789abcdef0123456789abcdef01234567" }),
+            )
+            // Refused before gh is run (18 to 21): a duplicate, a head that is not a commit, a moment
+            // that has not come, a member the call does not take (no one else can be assigned here).
+            .call(
+                "close_issue",
+                json!({ "id": "I_kwDOABCD1", "repo": "acme/api", "number": 224, "reason": "duplicate" }),
+            )
+            .call(
+                "merge_pull",
+                json!({ "id": "PR_kwDOABCD1234", "repo": "acme/api", "number": 231, "method": "squash", "head": "main" }),
+            )
+            .call("mark_all_read", json!({ "at": 99_999_999_999_u64 }))
+            .call(
+                "assign_me",
+                json!({ "id": "I_kwDOABCD1", "repo": "acme/api", "number": 224, "title": "t", "url": "https://github.com/acme/api/issues/224", "person": "U_kgDOother" }),
+            ),
     );
-    for done in &heard[..4] {
+    for done in heard[..4].iter().chain(&heard[10..18]) {
         assert_eq!(done.result()["ok"], true, "{done:?}");
     }
-    assert!(heard[4].failed("bad-params"), "{:?}", heard[4]);
-    assert!(heard[5].failed("bad-params"), "{:?}", heard[5]);
-    assert!(heard[6].failed("bad-params"), "{:?}", heard[6]);
-    assert!(heard[7].failed("bad-params"), "{:?}", heard[7]);
-    assert!(heard[8].failed("bad-params"), "{:?}", heard[8]);
-    assert!(heard[9].failed("bad-params"), "{:?}", heard[9]);
+    for refused in heard[4..10].iter().chain(&heard[18..22]) {
+        assert!(refused.failed("bad-params"), "{refused:?}");
+    }
     // What gh was run with: the four writes, once each, and nothing for the refused ones.
     let calls = home.calls();
     let words: Vec<String> = calls.iter().map(|call| call.argv.join(" ")).collect();
@@ -353,7 +392,15 @@ fn the_three_writes_are_made_once_each_and_nothing_else_is_written() {
     for call in &calls {
         let line = call.argv.join(" ");
         if line.contains("--method") {
-            assert_eq!(line, "api --method PATCH notifications/threads/9001");
+            assert!(
+                [
+                    "api --method PATCH notifications/threads/9001",
+                    "api --method DELETE notifications/threads/9002",
+                    "api --method PUT notifications --input -",
+                ]
+                .contains(&line.as_str()),
+                "{line}"
+            );
         }
         // The words of the person are on stdin, in a variable of one line; never an argument.
         assert!(
@@ -378,6 +425,38 @@ fn the_three_writes_are_made_once_each_and_nothing_else_is_written() {
         reviews[0].stdin
     );
     assert!(reviews[1].stdin.contains("\"event\":\"REQUEST_CHANGES\""));
+    // Each of the writes that finish a list's work went once, as what it is: a merge onto the head
+    // the person looked at, a close as not planned, the notifications' moment as GitHub writes it.
+    for name in [
+        "CloseIssue",
+        "ReopenIssue",
+        "ClosePull",
+        "ReopenPull",
+        "ReadyPull",
+        "MergePull",
+    ] {
+        assert_eq!(
+            operations.iter().filter(|each| *each == name).count(),
+            1,
+            "{name}: {operations:?}"
+        );
+    }
+    let stdin_of = |name: &str| {
+        calls
+            .iter()
+            .find(|call| call.operation() == name)
+            .map(|call| call.stdin.clone())
+            .unwrap_or_default()
+    };
+    assert!(stdin_of("MergePull").contains("\"method\":\"SQUASH\""));
+    assert!(stdin_of("MergePull").contains("\"oid\":\"0123456789abcdef0123456789abcdef01234567\""));
+    assert!(stdin_of("CloseIssue").contains("\"reason\":\"NOT_PLANNED\""));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.stdin == r#"{"last_read_at":"2023-11-14T22:13:20Z"}"#),
+        "{words:?}"
+    );
 }
 
 #[test]

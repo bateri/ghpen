@@ -83,8 +83,16 @@
     },
     "reviews": {
      "nodes": []
-    }
-   }
+    },
+    "headRefOid": "07257aa1defe54681e0c36a9237d25231a9594d2",
+    "viewerCanClose": true,
+    "viewerCanReopen": false
+   },
+   "viewerPermission": "WRITE",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "viewerDefaultMergeMethod": "SQUASH"
   }
  }
 }

@@ -28,8 +28,10 @@
   choose), your words, and `⌘Enter` to send. Beside the button is the `gh pr review` command that does the
   same. Your words stay for the pull request until GitHub has them.
 - **Comment.** `Shift+M` writes a comment at the end of a pull request or an issue; `⌘Enter` sends it.
-- **Nothing is sent twice.** ghpen writes three things to GitHub: a notification read, a comment and a
-  review. Each goes once; if the answer is lost it says so, keeps your words and does not send again.
+- **Nothing is sent twice.** Each write to GitHub goes once; if the answer is lost it says so, keeps your
+  words and does not send again.
+- **Closed issues.** My issues keeps the issues closed in the last 14 days that were assigned to you in a
+  folded Closed group, as My pull requests does for Merged and Closed.
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
   repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
   Esc goes back to the list you came from.

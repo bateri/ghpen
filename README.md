@@ -79,9 +79,11 @@ give the code, not the marks or the numbers. `P` and `N` go to the file before a
 ### Review and comment
 
 `V` opens the review: Comment, Approve or Request changes, your words, and Cmd+Enter to send. `Shift+M`
-writes a comment at the end of a pull request or an issue. These and marking a notification read are the
-only things ghpen writes to GitHub; each is sent once, and if the answer is lost it says so, keeps your words
-and does not send again.
+writes a comment at the end of a pull request or an issue.
+
+Everything ghpen writes to GitHub goes through one door, with a closed list of what may be written
+(`src/program/github/write.rs`); each write is sent once, and if the answer is lost it says so, keeps your
+words and does not send again.
 
 <img src="docs/review-form.png" width="720" alt="the review form: Comment, Approve or Request changes, with the gh command that does the same">
 

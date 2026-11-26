@@ -11,7 +11,11 @@
 #   STANDIN_LOG=<file>        every call is recorded: its arguments, one to a line, and its stdin
 #   STANDIN_STATE=<dir>       where what happens over time is kept: the first call of the run is stamped,
 #                             and the pull requests whose checks were running have them passed once
-#                             STANDIN_AFTER seconds (8) have gone
+#                             STANDIN_AFTER seconds (8) have gone; and what a write did (a notification
+#                             read or done, an issue or a pull request closed, merged or made ready), which
+#                             the next answer says, as GitHub's does
+#   STANDIN_LAG=1             the index of GitHub's searches is behind: the lists of issues and pull requests
+#                             go on saying what they said before a write (the notifications do not lag)
 #   STANDIN_DELAY=<seconds>   each answer takes that long, as a real one does
 #   STANDIN_ISSUES=status     My issues have a status each
 #   STANDIN_WRITE=lost        a write goes out and its answer does not come back (the call times out)
@@ -32,6 +36,12 @@ body=""
 case "${1-} ${2-}" in
 "api graphql")
 	body=$(cat)
+	;;
+"api --method")
+	# (The one call that is not GraphQL and has a body: all the notifications read, up to a moment.)
+	if [ "${3-}" = "PUT" ] && [ "${4-}" = "notifications" ] && [ "${5-}" = "--input" ]; then
+		body=$(cat)
+	fi
 	;;
 esac
 
@@ -87,20 +97,49 @@ after() {
 	[ $((now - first)) -ge "${STANDIN_AFTER:-8}" ]
 }
 
+# A list of issues or pull requests as it is once what the writes did is in it: `did` holds a line for
+# each ("closed <id>", "reopened <id>", "pr-closed <id>", "pr-open <id>", "pr-merged <id>", "ready <id>"),
+# and the answers' nodes (the fixtures write one id to a node, and its closed, state and isDraft after it)
+# are changed. Not with STANDIN_LAG: the index is behind.
+listing() {
+	if [ -n "${STANDIN_LAG-}" ] || [ -z "${STANDIN_STATE-}" ] || [ ! -s "$STANDIN_STATE/did" ]; then
+		cat "$1"
+		return
+	fi
+	awk -v did="$(tr '\n' ';' <"$STANDIN_STATE/did")" '
+		BEGIN { n = split(did, a, ";"); for (i = 1; i <= n; i++) { split(a[i], w, " "); if (w[2] != "") what[w[2]] = what[w[2]] " " w[1] } }
+		/^ *"id": "/ { id = $2; gsub(/[",]/, "", id); mine = (id in what) ? what[id] : "" }
+		mine != "" && /"closed": false/ && mine ~ /(^| )closed( |$)/ { sub(/false/, "true") }
+		mine != "" && /"closed": true/ && mine ~ /(^| )reopened( |$)/ { sub(/true/, "false") }
+		mine != "" && /"state": "OPEN"/ && mine ~ /pr-merged/ { sub(/OPEN/, "MERGED") }
+		mine != "" && /"state": "OPEN"/ && mine ~ /pr-closed/ { sub(/OPEN/, "CLOSED") }
+		mine != "" && /"state": "(CLOSED|MERGED)"/ && mine ~ /pr-open/ { sub(/CLOSED|MERGED/, "OPEN") }
+		mine != "" && /"isDraft": true/ && mine ~ /ready/ { sub(/true/, "false") }
+		{ print }' "$1"
+}
+
+# What a write did, kept for the answers that follow: its kind and its id.
+did() {
+	if [ -n "${STANDIN_STATE-}" ] && mkdir -p "$STANDIN_STATE" 2>/dev/null; then
+		echo "$1 $2" >>"$STANDIN_STATE/did"
+	fi
+}
+
 if [ "${1-} ${2-}" = "api graphql" ]; then
 	op=$(printf '%s' "$body" | sed -n 's/.*"operationName":"\([A-Za-z]*\)".*/\1/p')
 	case "$op" in
 	Viewer) cat "$here/viewer.json" ;;
 	MyPulls | MyOpen)
 		# (MyOpen, asked while checks run, is the same file: it reads the open ones.)
-		if after; then cat "$here/my-pulls-done.json"; else cat "$here/my-pulls.json"; fi
+		if after; then listing "$here/my-pulls-done.json"; else listing "$here/my-pulls.json"; fi
 		;;
-	ReviewPulls) cat "$here/review-pulls.json" ;;
+	ReviewPulls) listing "$here/review-pulls.json" ;;
 	MyIssues)
-		if [ "${STANDIN_ISSUES-}" = "status" ]; then cat "$here/my-issues-status.json"; else cat "$here/my-issues.json"; fi
+		if [ "${STANDIN_ISSUES-}" = "status" ]; then listing "$here/my-issues-status.json"; else listing "$here/my-issues.json"; fi
 		;;
 	SearchPulls) cat "$here/search-pulls.json" ;;
 	SearchIssues) cat "$here/search-issues.json" ;;
+	PullQueue) echo '{"data":{"repository":{"pullRequest":{"isMergeQueueEnabled":false}}}}' ;;
 	PullDetail | IssueDetail | IssueLinks | DiscussionDetail | PullThreads)
 		# One pull request, issue or discussion, by the owner, name and number the query was given:
 		# pulls/acme-api-231.json (an issue's links: issues/acme-api-224.links.json).
@@ -122,7 +161,7 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 			echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}'
 		fi
 		;;
-	AddComment | AddReview)
+	AddComment | AddReview | CloseIssue | ReopenIssue | ClosePull | ReopenPull | MergePull | ReadyPull | Assign | Unassign)
 		case "${STANDIN_WRITE-}" in
 		lost)
 			echo 'gh: Post "https://api.github.com/graphql": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
@@ -132,6 +171,15 @@ if [ "${1-} ${2-}" = "api graphql" ]; then
 			echo '{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Can not approve your own pull request"}]}'
 			exit 0
 			;;
+		esac
+		id=$(printf '%s' "$body" | sed -n 's/.*"variables":{.*"issue":"\([^"]*\)".*/\1/p; s/.*"variables":{.*"pull":"\([^"]*\)".*/\1/p')
+		case "$op" in
+		CloseIssue) did closed "$id" ;;
+		ReopenIssue) did reopened "$id" ;;
+		ClosePull) did pr-closed "$id" ;;
+		ReopenPull) did pr-open "$id" ;;
+		MergePull) did pr-merged "$id" ;;
+		ReadyPull) did ready "$id" ;;
 		esac
 		echo '{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}'
 		;;
@@ -161,7 +209,31 @@ repo)
 api)
 	case "${2-}" in
 	--method)
-		# The one write that is not GraphQL: a notification marked read (no content).
+		# The writes that are not GraphQL, of the notifications (no content): done, and all read.
+		if [ "${3-}" = "DELETE" ]; then
+			case "${4-}" in
+			notifications/threads/[0-9]*)
+				if [ "${STANDIN_WRITE-}" = "lost" ]; then
+					echo 'gh: Delete "https://api.github.com/notifications/threads/1": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
+					exit 1
+				fi
+				if [ -n "${STANDIN_STATE-}" ] && mkdir -p "$STANDIN_STATE" 2>/dev/null; then
+					echo "${4#notifications/threads/}" >>"$STANDIN_STATE/done"
+				fi
+				exit 0
+				;;
+			esac
+		fi
+		if [ "${3-}" = "PUT" ] && [ "${4-}" = "notifications" ]; then
+			if [ "${STANDIN_WRITE-}" = "lost" ]; then
+				echo 'gh: Put "https://api.github.com/notifications": context deadline exceeded (Client.Timeout exceeded while awaiting headers)' >&2
+				exit 1
+			fi
+			if [ -n "${STANDIN_STATE-}" ] && mkdir -p "$STANDIN_STATE" 2>/dev/null; then
+				printf '%s' "$body" | sed -n 's/.*"last_read_at":"\([^"]*\)".*/\1/p' >"$STANDIN_STATE/allread"
+			fi
+			exit 0
+		fi
 		if [ "${3-}" = "PATCH" ]; then
 			case "${4-}" in
 			notifications/threads/[0-9]*)
@@ -196,12 +268,36 @@ api)
 		exit 0
 		;;
 	notifications | notifications\?*)
-		if [ -n "${STANDIN_STATE-}" ] && [ -s "$STANDIN_STATE/read" ]; then
-			awk -v list="$(tr '\n' ' ' <"$STANDIN_STATE/read")" '
-				BEGIN { n = split(list, a, " "); for (i = 1; i <= n; i++) marked[a[i]] = 1 }
-				/^  "id": "/ { id = $2; gsub(/[",]/, "", id) }
-				/"unread": true/ && (id in marked) { sub(/true/, "false") }
-				{ print }' "$here/notifications.json"
+		# What was marked read stays read, what was done is gone, and what was updated up to the moment
+		# of a "mark all as read" is read (the notifications do not lag).
+		state_of() { [ -n "${STANDIN_STATE-}" ] && [ -s "$STANDIN_STATE/$1" ]; }
+		if state_of read || state_of done || state_of allread; then
+			awk -v list="$(cat "$STANDIN_STATE/read" 2>/dev/null | tr '\n' ' ')" \
+				-v gone="$(cat "$STANDIN_STATE/done" 2>/dev/null | tr '\n' ' ')" \
+				-v upto="$(cat "$STANDIN_STATE/allread" 2>/dev/null)" '
+				BEGIN {
+					n = split(list, a, " "); for (i = 1; i <= n; i++) marked[a[i]] = 1
+					n = split(gone, b, " "); for (i = 1; i <= n; i++) removed[b[i]] = 1
+					print "["; first = 1
+				}
+				# (The fixture is an array of objects, one member to a line: " {" ... " }," each.)
+				/^ \{$/ { inside = 1; buf = ""; id = ""; when = ""; next }
+				inside && /^ \},?$/ {
+					inside = 0
+					if (!(id in removed)) {
+						if ((id in marked) || (upto != "" && when <= upto)) sub(/"unread": true/, "\"unread\": false", buf)
+						if (!first) printf ",\n"
+						first = 0
+						printf " {\n%s }", buf
+					}
+					next
+				}
+				inside {
+					if ($0 ~ /^  "id": "/) { id = $2; gsub(/[",]/, "", id) }
+					if ($0 ~ /"updated_at": "/) { when = $2; gsub(/[",]/, "", when) }
+					buf = buf $0 "\n"
+				}
+				END { print "\n]" }' "$here/notifications.json"
 		else
 			cat "$here/notifications.json"
 		fi

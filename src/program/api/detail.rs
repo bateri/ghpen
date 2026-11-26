@@ -15,12 +15,12 @@ use crate::session::Session;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Which {
-    repo: String,
-    number: u64,
+pub(super) struct Which {
+    pub(super) repo: String,
+    pub(super) number: u64,
 }
 
-fn which(params: &Which) -> Result<(), Failure> {
+pub(super) fn which(params: &Which) -> Result<(), Failure> {
     if validate::repo(&params.repo).is_none() {
         return Err(Failure::BadParams(format!(
             "repo is {:?}: an owner and a name, owner/name",

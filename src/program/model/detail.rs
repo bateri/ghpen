@@ -167,6 +167,123 @@ pub struct PullDetail {
     pub threads: Vec<ThreadRow>,
     /// How many conversations on the code are resolved.
     pub resolved: u64,
+    /// The person may close it (it is open) ...
+    pub can_close: bool,
+    /// ... or open it again (it is closed, not merged).
+    pub can_reopen: bool,
+    /// The commit its branch is at: what a merge is made onto, so a commit that comes after the person
+    /// looked stops it.
+    pub head_oid: String,
+    /// The button at the end of the merge line: Merge pull request on an open one, Ready for review on
+    /// a draft; none on a pull request that is over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<PullAction>,
+}
+
+/// A way a repository merges, as GitHub names it on its button.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct MergeWay {
+    /// `merge`, `squash` or `rebase`.
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+/// What the person may do at the end of the merge line, and why not where they may not.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PullAction {
+    /// `merge` or `ready`.
+    pub kind: &'static str,
+    pub enabled: bool,
+    /// Why it is not enabled: the words of a hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The ways the repository merges (`merge` only), in the order of GitHub's button.
+    pub methods: Vec<MergeWay>,
+    /// The one GitHub offers first (`merge` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<&'static str>,
+}
+
+/// What the action is made from, as GitHub says it.
+#[derive(Debug, Clone, Copy)]
+pub struct ActionFacts<'a> {
+    /// `OPEN`, `MERGED` or `CLOSED`.
+    pub state: &'a str,
+    pub draft: bool,
+    /// `CLEAN`, `BLOCKED`, `DIRTY`, ...
+    pub merge_state: &'a str,
+    /// The person's permission on the repository: `ADMIN`, `MAINTAIN`, `WRITE`, `TRIAGE`, `READ`.
+    pub permission: &'a str,
+    pub did_author: bool,
+    /// The repository merges through a queue.
+    pub queue: bool,
+    pub merge_commit: bool,
+    pub squash: bool,
+    pub rebase: bool,
+    /// `MERGE`, `SQUASH` or `REBASE`.
+    pub default_method: &'a str,
+}
+
+/// The action of a pull request: what the person may do at the end of the merge line.
+#[must_use]
+pub fn pull_action(facts: &ActionFacts<'_>) -> Option<PullAction> {
+    if facts.state != "OPEN" {
+        return None;
+    }
+    let writes = matches!(facts.permission, "ADMIN" | "MAINTAIN" | "WRITE");
+    if facts.draft {
+        let may = writes || facts.did_author;
+        return Some(PullAction {
+            kind: "ready",
+            enabled: may,
+            why: (!may).then(|| "You cannot mark this pull request ready for review".to_owned()),
+            methods: Vec::new(),
+            default: None,
+        });
+    }
+    let methods: Vec<MergeWay> = [
+        (facts.merge_commit, "merge", "Create a merge commit"),
+        (facts.squash, "squash", "Squash and merge"),
+        (facts.rebase, "rebase", "Rebase and merge"),
+    ]
+    .into_iter()
+    .filter(|(allowed, ..)| *allowed)
+    .map(|(_, id, name)| MergeWay { id, name })
+    .collect();
+    let default = match facts.default_method {
+        "SQUASH" => "squash",
+        "REBASE" => "rebase",
+        _ => "merge",
+    };
+    let default = methods
+        .iter()
+        .find(|way| way.id == default)
+        .or_else(|| methods.first())
+        .map(|way| way.id);
+    let why = if facts.queue {
+        Some("This repository merges through a queue: open it on GitHub")
+    } else if !writes {
+        Some("You may not merge into this repository")
+    } else if methods.is_empty() {
+        Some("This repository allows no way of merging")
+    } else {
+        match facts.merge_state {
+            "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => None,
+            "BLOCKED" => Some("Merging is blocked"),
+            "DIRTY" => Some("This branch has conflicts that must be resolved"),
+            "BEHIND" => Some("This branch is out of date with the base branch"),
+            "UNKNOWN" => Some("GitHub is still checking"),
+            _ => Some("GitHub cannot merge this yet"),
+        }
+    };
+    Some(PullAction {
+        kind: "merge",
+        enabled: why.is_none(),
+        why: why.map(str::to_owned),
+        methods,
+        default,
+    })
 }
 
 /// An issue or a pull request that is of the issue open: a sub-issue, or a pull request that closes it.
@@ -206,6 +323,19 @@ pub struct IssueDetail {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub body_cut: bool,
     pub conversation: Vec<Entry>,
+    /// The person may close it (it is open) ...
+    pub can_close: bool,
+    /// ... or open it again (it is closed).
+    pub can_reopen: bool,
+    /// Why it was closed, where it is: `completed`, `not-planned` or `duplicate`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    /// The person is one of the assignees: the one place of the table says Unassign me, not Assign
+    /// yourself. (The program says it, from the ids of the assignees and the person's own.)
+    pub assigned: bool,
+    /// GitHub's ids of the assignees: what `assigned` is made from, and not told to the page.
+    #[serde(skip)]
+    pub assignee_ids: Vec<String>,
     /// The issues under it, and the pull requests that close it: asked for after the rest, and left out
     /// where GitHub does not tell them.
     pub sub_issues: Vec<Related>,
@@ -428,5 +558,90 @@ mod tests {
     fn long_words_are_cut_by_characters_not_bytes() {
         assert_eq!(cut("abc", 5), ("abc".to_owned(), false));
         assert_eq!(cut("héllo wörld", 5), ("héllo".to_owned(), true));
+    }
+
+    fn action_facts(
+        state: &'static str,
+        draft: bool,
+        merge_state: &'static str,
+    ) -> ActionFacts<'static> {
+        ActionFacts {
+            state,
+            draft,
+            merge_state,
+            permission: "WRITE",
+            did_author: false,
+            queue: false,
+            merge_commit: true,
+            squash: true,
+            rebase: false,
+            default_method: "SQUASH",
+        }
+    }
+
+    #[test]
+    fn a_pull_request_that_can_merge_offers_the_ways_the_repository_allows_and_the_one_it_prefers()
+    {
+        let action = pull_action(&action_facts("OPEN", false, "CLEAN")).unwrap();
+        assert_eq!(
+            (action.kind, action.enabled, action.why),
+            ("merge", true, None)
+        );
+        let names: Vec<&str> = action.methods.iter().map(|way| way.name).collect();
+        assert_eq!(names, ["Create a merge commit", "Squash and merge"]);
+        assert_eq!(action.default, Some("squash"));
+        // GitHub's other words for a pull request that is fine to merge.
+        for state in ["HAS_HOOKS", "UNSTABLE"] {
+            assert!(
+                pull_action(&action_facts("OPEN", false, state))
+                    .unwrap()
+                    .enabled,
+                "{state}"
+            );
+        }
+        // A default the repository does not allow is the first way it does.
+        let mut other = action_facts("OPEN", false, "CLEAN");
+        other.default_method = "REBASE";
+        assert_eq!(pull_action(&other).unwrap().default, Some("merge"));
+    }
+
+    #[test]
+    fn what_stops_a_merge_says_why_and_a_pull_request_that_is_over_has_no_action() {
+        for (state, why) in [
+            ("BLOCKED", "Merging is blocked"),
+            ("DIRTY", "This branch has conflicts that must be resolved"),
+            ("BEHIND", "This branch is out of date with the base branch"),
+            ("UNKNOWN", "GitHub is still checking"),
+        ] {
+            let action = pull_action(&action_facts("OPEN", false, state)).unwrap();
+            assert!(!action.enabled, "{state}");
+            assert_eq!(action.why.as_deref(), Some(why));
+        }
+        let mut reader = action_facts("OPEN", false, "CLEAN");
+        reader.permission = "TRIAGE";
+        assert_eq!(
+            pull_action(&reader).unwrap().why.as_deref(),
+            Some("You may not merge into this repository")
+        );
+        let mut queued = action_facts("OPEN", false, "CLEAN");
+        queued.queue = true;
+        assert!(!pull_action(&queued).unwrap().enabled);
+        let mut none = action_facts("OPEN", false, "CLEAN");
+        (none.merge_commit, none.squash) = (false, false);
+        assert!(!pull_action(&none).unwrap().enabled);
+        assert_eq!(pull_action(&action_facts("MERGED", false, "CLEAN")), None);
+        assert_eq!(pull_action(&action_facts("CLOSED", false, "CLEAN")), None);
+    }
+
+    #[test]
+    fn a_draft_is_made_ready_by_the_one_who_wrote_it_or_who_may_write_to_the_repository() {
+        let ready = pull_action(&action_facts("OPEN", true, "DRAFT")).unwrap();
+        assert_eq!((ready.kind, ready.enabled), ("ready", true));
+        assert!(ready.methods.is_empty());
+        let mut stranger = action_facts("OPEN", true, "DRAFT");
+        stranger.permission = "READ";
+        assert!(!pull_action(&stranger).unwrap().enabled);
+        stranger.did_author = true;
+        assert!(pull_action(&stranger).unwrap().enabled);
     }
 }

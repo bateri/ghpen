@@ -262,8 +262,16 @@
        "body": "Looks good to me."
       }
      ]
-    }
-   }
+    },
+    "headRefOid": "7a412252dac4022a936f14252361c8b3cb22d94e",
+    "viewerCanClose": true,
+    "viewerCanReopen": false
+   },
+   "viewerPermission": "WRITE",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "viewerDefaultMergeMethod": "SQUASH"
   }
  }
 }

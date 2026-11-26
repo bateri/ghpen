@@ -24,7 +24,8 @@
     "assignees": {
      "nodes": [
       {
-       "login": "ada"
+       "login": "ada",
+       "id": "U_kgDOada"
       }
      ]
     },
@@ -42,7 +43,9 @@
        "body": "The export can take a new column, nothing reads it by position."
       }
      ]
-    }
+    },
+    "viewerCanClose": true,
+    "viewerCanReopen": false
    }
   }
  }

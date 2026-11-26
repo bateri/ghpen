@@ -59,6 +59,19 @@ pub fn day_of(epoch_seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The moment, `2026-11-26T10:00:00Z`, of seconds since the epoch (UTC), as GitHub writes one.
+#[must_use]
+pub fn moment_of(epoch_seconds: u64) -> String {
+    let in_day = epoch_seconds % 86_400;
+    format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        day_of(epoch_seconds),
+        in_day / 3600,
+        in_day % 3600 / 60,
+        in_day % 60
+    )
+}
+
 /// The day `back` days before `day` (`2026-11-26`), or `day` where it is not a day.
 #[must_use]
 pub fn days_before(day: &str, back: i64) -> String {
@@ -94,6 +107,8 @@ mod tests {
     fn the_calendar_counts_days_across_months_and_years() {
         assert_eq!(day_of(0), "1970-01-01");
         assert_eq!(day_of(1_795_000_000), "2026-11-18");
+        assert_eq!(moment_of(1_795_000_000), "2026-11-18T11:06:40Z");
+        assert_eq!(moment_of(0), "1970-01-01T00:00:00Z");
         assert_eq!(days_before("2026-11-26", 14), "2026-11-12");
         assert_eq!(days_before("2026-01-05", 14), "2025-12-22");
         assert_eq!(days_before("2024-03-01", 1), "2024-02-29");

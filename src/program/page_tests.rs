@@ -70,6 +70,122 @@ pub(crate) enum Writes {
     Refused,
 }
 
+/// What a write that was made did, as GitHub's lists show it afterwards (unless the index is behind).
+#[derive(Clone)]
+enum Did {
+    Issue {
+        id: String,
+        closed: bool,
+        reason: &'static str,
+    },
+    Pull {
+        id: String,
+        state: &'static str,
+    },
+    Ready {
+        id: String,
+    },
+    Assign {
+        subject: String,
+        person: String,
+    },
+    Unassign {
+        subject: String,
+        person: String,
+    },
+    Read {
+        thread: String,
+    },
+    Done {
+        thread: String,
+    },
+    AllRead {
+        at: String,
+    },
+}
+
+impl Did {
+    /// Whether this takes the element of an array out of it.
+    fn removes(&self, item: &serde_json::Value) -> bool {
+        let id = item["id"].as_str().unwrap_or_default();
+        match self {
+            Self::Done { thread } => id == thread,
+            Self::Unassign { subject, person } => id == subject || id == person,
+            _ => false,
+        }
+    }
+
+    /// What this does to the object with the id `id`.
+    fn change(&self, id: &str, object: &mut serde_json::Map<String, serde_json::Value>) {
+        match self {
+            Self::Issue {
+                id: of,
+                closed,
+                reason,
+            } if of == id => {
+                object.insert("closed".to_owned(), (*closed).into());
+                if *closed {
+                    object.insert("stateReason".to_owned(), (*reason).into());
+                }
+            }
+            Self::Pull { id: of, state } if of == id => {
+                object.insert("state".to_owned(), (*state).into());
+            }
+            Self::Ready { id: of } if of == id => {
+                object.insert("isDraft".to_owned(), false.into());
+            }
+            Self::Assign { subject, person } if subject == id => {
+                if let Some(nodes) = object
+                    .get_mut("assignees")
+                    .and_then(|assignees| assignees["nodes"].as_array_mut())
+                {
+                    nodes.push(serde_json::json!({ "login": "ada", "id": person }));
+                }
+            }
+            Self::Read { thread } if thread == id && object.contains_key("unread") => {
+                object.insert("unread".to_owned(), false.into());
+            }
+            Self::AllRead { at }
+                if object.contains_key("unread")
+                    && object
+                        .get("updated_at")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|updated| updated <= at.as_str()) =>
+            {
+                object.insert("unread".to_owned(), false.into());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `value` as it is after `did`.
+fn shown(value: &mut serde_json::Value, did: &[Did]) {
+    match value {
+        serde_json::Value::Array(items) => {
+            items.retain(|item| !did.iter().any(|each| each.removes(item)));
+            for item in items.iter_mut() {
+                shown(item, did);
+            }
+        }
+        serde_json::Value::Object(object) => {
+            if let Some(id) = object
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+            {
+                for each in did {
+                    each.change(&id, object);
+                }
+            }
+            for inner in object.values_mut() {
+                shown(inner, did);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `gh` as a test has it. What it was asked is kept: the arguments of each run, and for a GraphQL call
 /// the name of its operation.
 pub(crate) struct Canned {
@@ -87,6 +203,10 @@ pub(crate) struct Canned {
     ended_of: Mutex<Vec<u64>>,
     /// My pull requests are not answered while this is set: a list that takes a while.
     held: std::sync::atomic::AtomicBool,
+    /// What the writes that were made did: the lists show it from then on (GitHub's own do) ...
+    did: Mutex<Vec<Did>>,
+    /// ... unless the index of its searches is behind: then the answers go on saying what they said.
+    stale: std::sync::atomic::AtomicBool,
 }
 
 impl Canned {
@@ -100,7 +220,94 @@ impl Canned {
             failing: Mutex::new(false),
             ended_of: Mutex::new(Vec::new()),
             held: std::sync::atomic::AtomicBool::new(false),
+            did: Mutex::new(Vec::new()),
+            stale: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// From now on the answers do not show what the writes did: the index of GitHub's searches is behind.
+    pub(crate) fn lag(&self) {
+        self.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// What a write that was made did, read from its call.
+    fn remember(&self, args: &[&str], stdin: Option<&str>) {
+        let body: serde_json::Value = stdin
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        let var = |key: &str| {
+            body["variables"][key]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let did = match (args, body["operationName"].as_str().unwrap_or_default()) {
+            (_, "CloseIssue") => Did::Issue {
+                id: var("issue"),
+                closed: true,
+                reason: if var("reason") == "NOT_PLANNED" {
+                    "NOT_PLANNED"
+                } else {
+                    "COMPLETED"
+                },
+            },
+            (_, "ReopenIssue") => Did::Issue {
+                id: var("issue"),
+                closed: false,
+                reason: "",
+            },
+            (_, "ClosePull") => Did::Pull {
+                id: var("pull"),
+                state: "CLOSED",
+            },
+            (_, "ReopenPull") => Did::Pull {
+                id: var("pull"),
+                state: "OPEN",
+            },
+            (_, "MergePull") => Did::Pull {
+                id: var("pull"),
+                state: "MERGED",
+            },
+            (_, "ReadyPull") => Did::Ready { id: var("pull") },
+            (_, "Assign") => Did::Assign {
+                subject: var("subject"),
+                person: var("person"),
+            },
+            (_, "Unassign") => Did::Unassign {
+                subject: var("subject"),
+                person: var("person"),
+            },
+            (["api", "--method", "PATCH", path], _) => Did::Read {
+                thread: path.trim_start_matches("notifications/threads/").to_owned(),
+            },
+            (["api", "--method", "DELETE", path], _) => Did::Done {
+                thread: path.trim_start_matches("notifications/threads/").to_owned(),
+            },
+            (["api", "--method", "PUT", "notifications", ..], _) => Did::AllRead {
+                at: body["last_read_at"].as_str().unwrap_or_default().to_owned(),
+            },
+            _ => return,
+        };
+        self.did
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(did);
+    }
+
+    /// What the stand-in files say, as GitHub says it now: with what the writes did, unless the index is
+    /// behind.
+    fn now(&self, text: &str) -> String {
+        let did = self.did.lock().unwrap_or_else(PoisonError::into_inner);
+        if did.is_empty() || self.stale.load(std::sync::atomic::Ordering::SeqCst) {
+            return text.to_owned();
+        }
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(mut value) => {
+                shown(&mut value, &did);
+                value.to_string()
+            }
+            Err(_) => text.to_owned(),
+        }
     }
 
     pub(crate) fn set_writes(&self, writes: Writes) {
@@ -306,13 +513,17 @@ impl Gh for Canned {
                 "MyIssues" => MY_ISSUES,
                 "SearchPulls" => SEARCH_PULLS,
                 "SearchIssues" => SEARCH_ISSUES,
-                "AddComment" | "AddReview" => {
+                "AddComment" | "AddReview" | "CloseIssue" | "ReopenIssue" | "ClosePull"
+                | "ReopenPull" | "MergePull" | "ReadyPull" | "Assign" | "Unassign" => {
                     return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
-                        Writes::Made => ran(
-                            true,
-                            r#"{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}"#,
-                            "",
-                        ),
+                        Writes::Made => {
+                            self.remember(&args, call.stdin);
+                            ran(
+                                true,
+                                r#"{"data":{"added":{"id":"MADE_1","url":"https://github.com/acme/api/pull/235#made"}}}"#,
+                                "",
+                            )
+                        }
                         Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
                         Writes::Refused => ran(
                             true,
@@ -320,6 +531,13 @@ impl Gh for Canned {
                             "",
                         ),
                     };
+                }
+                "PullQueue" => {
+                    return ran(
+                        true,
+                        r#"{"data":{"repository":{"pullRequest":{"isMergeQueueEnabled":false}}}}"#,
+                        "",
+                    );
                 }
                 "PullThreads" => {
                     return match Self::item(call, "threads", "") {
@@ -339,7 +557,7 @@ impl Gh for Canned {
                         _ => ("issues", ".links"),
                     };
                     return match Self::item(call, folder, ending) {
-                        Some(text) => ran(true, &text, ""),
+                        Some(text) => ran(true, &self.now(&text), ""),
                         None => ran(
                             true,
                             r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}"#,
@@ -355,7 +573,7 @@ impl Gh for Canned {
                     );
                 }
             };
-            return ran(true, body, "");
+            return ran(true, &self.now(body), "");
         }
         if args.starts_with(&["api", "rate_limit"]) {
             return ran(true, RATE_LIMIT, "");
@@ -385,21 +603,27 @@ impl Gh for Canned {
                 Err(_) => ran(false, "", "gh: Not Found (HTTP 404)\n"),
             };
         }
-        if args.starts_with(&["api", "--method", "PATCH"])
+        if (args.starts_with(&["api", "--method", "PATCH"])
+            || args.starts_with(&["api", "--method", "DELETE"]))
             && args
                 .get(3)
                 .is_some_and(|path| path.starts_with("notifications/threads/"))
+            || args.starts_with(&["api", "--method", "PUT", "notifications"])
         {
             return match *self.writes.lock().unwrap_or_else(PoisonError::into_inner) {
                 Writes::Lost => Err(io::Error::new(io::ErrorKind::TimedOut, "slow")),
-                Writes::Made | Writes::Refused => ran(true, "", ""),
+                Writes::Made => {
+                    self.remember(&args, call.stdin);
+                    ran(true, "", "")
+                }
+                Writes::Refused => ran(true, "", ""),
             };
         }
         if args.starts_with(&["repo", "view"]) {
             return ran(true, "acme/api\n", "");
         }
         if args.len() >= 2 && args[0] == "api" && args[1].starts_with("notifications") {
-            return ran(true, NOTIFICATIONS, "");
+            return ran(true, &self.now(NOTIFICATIONS), "");
         }
         ran(
             false,

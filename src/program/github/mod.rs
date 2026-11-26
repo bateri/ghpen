@@ -7,7 +7,7 @@
 //!   queries   the operations asked, by name
 //!   read      the answers read into the model
 //!   validate  what may stand in an argument
-//!   write     the three writes there are, and the only door they go out through
+//!   write     the writes there are (a closed list), and the only door they go out through
 
 pub mod detail;
 pub mod diff;
@@ -316,6 +316,15 @@ impl Client {
     ///
     /// Why GitHub did not say.
     pub fn viewer(&self, stopped: &dyn Fn() -> bool) -> Result<String, Problem> {
+        self.who(stopped).map(|(login, _)| login)
+    }
+
+    /// Who `gh` is signed in as: the login, and GitHub's id of them where it told it.
+    ///
+    /// # Errors
+    ///
+    /// Why GitHub did not say.
+    pub fn who(&self, stopped: &dyn Fn() -> bool) -> Result<(String, Option<String>), Problem> {
         let data = self.graphql("Viewer", queries::VIEWER, &json!({}), stopped)?;
         read::viewer(&data)
     }

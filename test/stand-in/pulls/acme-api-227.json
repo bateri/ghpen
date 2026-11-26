@@ -121,8 +121,16 @@
        "body": "Ship it."
       }
      ]
-    }
-   }
+    },
+    "headRefOid": "c4ef50dcb0b3ac7b326086b94462b17eee9dcf36",
+    "viewerCanClose": true,
+    "viewerCanReopen": false
+   },
+   "viewerPermission": "WRITE",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "viewerDefaultMergeMethod": "SQUASH"
   }
  }
 }

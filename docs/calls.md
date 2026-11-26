@@ -16,9 +16,13 @@ an error are for the person and never hold a login: ghpen holds none.
 
 **GitHub.** Only `gh`, GitHub's own command, talks to GitHub, as the person is signed in to it. ghpen
 holds no key and never asks `gh` for one. The program runs `gh` with no shell, its arguments a list, and a
-GraphQL body on its stdin. Every question is a read, but for three writes (`mark_read`, `comment` and
-`review`, below): they are the only things ghpen ever writes to GitHub, each is sent once and never
-again by itself, and a write whose answer was lost (`may-have-been-sent`) is not sent again either.
+GraphQL body on its stdin. Every question is a read, but for the writes below (`mark_read`, `done`,
+`mark_all_read`, `comment`, `review`, `close_issue`, `reopen_issue`, `close_pull`, `reopen_pull`,
+`ready_pull`, `merge_pull`, `assign_me`, `unassign_me`): they are all that ghpen ever writes to
+GitHub, they go out through one door (`github/write.rs`), each is sent once and never again by itself,
+and a write whose answer was lost (`may-have-been-sent`) is not sent again either. A write that was made
+is kept as what the lists are to show of it, and put on every list that comes until GitHub's own says
+the same or two minutes have gone (a search of GitHub's is read from an index that is a little behind).
 
 ## Calls
 
@@ -56,8 +60,9 @@ pull requests, what waits for a review, the unread notifications, the issues), `
 list last came) and `generation`.
 
 A group is `key` (`mine:needs`, `mine:ready`, `mine:review`, `mine:draft`, `mine:merged`,
-`mine:closed`, `reviews:you`, `reviews:teams`, `reviews:reviewed`, `inbox:unread`, `inbox:read`, and an
-issue's status as `issues:<name>`), `name`, `count`, `folded` and `rows` (none where it is folded).
+`mine:closed`, `reviews:you`, `reviews:teams`, `reviews:reviewed`, `inbox:unread`, `inbox:read`, an
+issue's status as `issues:<name>`, and `issues:Closed`: the issues closed in the last 14 days that were
+assigned to the person, folded, last), `name`, `count`, `folded` and `rows` (none where it is folded).
 
 A row is `id` (`owner/repo#number`, a notification's `thread:<id>`), `kind` (`pr`, `issue`,
 `discussion`, `release` or `other`), `repo`, `short` (the repository by the shortest name that is
@@ -81,7 +86,15 @@ beside them), `Waiting: review required, 1 check running` (what is waited for), 
 merge`, `Behind main: update the branch`, `Ready to merge`) and `tone` (`ok`, `warn` (a conflict), `wait`,
 `bad` or `dim`), `checks`, `review`, `files`, `filesTotal`, `additions`, `deletions`, `body`
 (Markdown, written by someone else: shown as text; at most 20000 characters, `bodyCut` says it was cut),
-`conversation`, `threads` and `resolved`.
+`conversation`, `threads` and `resolved`, `canClose` (the person may close it) and `canReopen` (it is closed, not
+merged, and they may open it), `headOid` (the commit its branch is at: `merge_pull` takes it back) and `action`
+(left out where the pull request is over): `kind` (`merge` on an open one, `ready` on a draft), `enabled`,
+`why` (the words of a hint where it is not enabled: `Merging is blocked`, `This branch has conflicts that must
+be resolved`, `This branch is out of date with the base branch`, `GitHub is still checking`, `You may not merge
+into this repository`, `This repository merges through a queue: open it on GitHub`, `This repository allows no
+way of merging`, `You cannot mark this pull request ready for review`), `methods` (what the repository
+merges by, in the order of GitHub's button: `id` (`merge`, `squash`, `rebase`) and `name` (`Create a merge
+commit`, `Squash and merge`, `Rebase and merge`)) and `default` (the id GitHub offers first).
 
 `checks` is `failed`, `running`, `passed`, `skipped` (counts) and `rows`: the failed ones, then those still
 running, each `name`, `state` (`fail` or `run`), `job` (the id of the job of GitHub Actions, where it is
@@ -101,7 +114,9 @@ many answered it); `resolved` is how many conversations on the code are resolved
 One issue in full. Params and the first members as `pull`; then `state` (`open` or `closed`), `author`, `created`,
 `outside` (as in `pull`), `labels` (`name`, `color`), `assignees`, `status` and `milestone` (left out where there are none), `body`,
 `bodyCut`, `conversation`, `subIssues` and `pulls` (the pull requests that close it): each `repo`, `number`,
-`title`, `state`. The last two are asked after the rest, and are empty where GitHub does not tell them.
+`title`, `state`. The last two are asked after the rest, and are empty where GitHub does not tell them. Also
+`canClose` and `canReopen` (as in `pull`), `reason` (a closed issue's: `completed`, `not-planned` or
+`duplicate`) and `assigned` (the person is one of the assignees; the program says it, from the ids).
 
 ### `discussion`
 
@@ -116,6 +131,19 @@ of the row's `thread`). Result: `{ ok: true }`. The program takes the notificati
 the Inbox it holds, and tells the new list through the topic (the dot of the tab goes out with the last
 unread one). A thread that is not digits is `bad-params`; GitHub not taking it is `unavailable`.
 
+### `done`
+
+Marks one notification done (`DELETE notifications/threads/{id}`): it leaves the Inbox, and GitHub keeps it
+in its Done list (ghpen does not bring it back). Params and result as `mark_read`; the row is gone from the
+Inbox at once.
+
+### `mark_all_read`
+
+Marks every notification read, up to a moment (`PUT notifications` with `last_read_at`): the ones that came
+after it stay unread. Params: `at` (the moment of the Inbox the person sees, seconds since the epoch: the
+list's `updated`; not after now). Result: `{ ok: true }`. GitHub does it for all of them, not the 50 the
+list draws.
+
 ### `comment`
 
 Writes a comment on a pull request or an issue (`addComment`). Params: `id` (the `nodeId` that `pull` or
@@ -128,6 +156,32 @@ Writes a review of a pull request (`addPullRequestReview`). Params: `id` (the `n
 `verdict` (`comment`, `approve` or `changes`: no other, and never a dismissal) and `body` (an approval may
 have none; a comment or a request for changes needs words; at most 65536 characters). Result:
 `{ ok: true }`.
+
+### `close_issue`, `reopen_issue`, `close_pull`, `reopen_pull`, `ready_pull`
+
+Close an issue (`closeIssue`), open it again (`reopenIssue`), close a pull request (`closePullRequest`), open
+it again (`reopenPullRequest`), make a draft ready for review (`markPullRequestReadyForReview`). Params:
+`id` (the `nodeId` of the issue or the pull request), `repo` and `number` (where the lists know it by), and
+for `close_issue` `reason` (`completed` or `not-planned`: no other; a duplicate names another issue, which
+this pen has no place to choose). Result: `{ ok: true }`. The row is where the answer puts it at once: a
+closed issue in the group Closed of My issues, a closed pull request in Closed, a draft made ready in In
+review; a reopened one back among the open. GitHub not taking it (the person may not) is `unavailable`
+with its words.
+
+### `merge_pull`
+
+Merges a pull request (`mergePullRequest`). Params: `id`, `repo`, `number` (as above), `method` (`merge`,
+`squash` or `rebase`: one of the `methods` of `pull`'s `action`) and `head` (`headOid` of what the person
+looked at: GitHub does not merge where the branch has a commit that came after it, and says so).
+Result: `{ ok: true }`. The row moves to Merged at once. The branch is deleted or not by the repository's
+own setting.
+
+### `assign_me`, `unassign_me`
+
+Put the person themselves on an issue (`addAssigneesToAssignable`) and take them off it
+(`removeAssigneesFromAssignable`). The page names no one else: the person's id is the program's. Params:
+`id`, `repo`, `number`, and for `assign_me` `title` and `url` (to show the issue in My issues at once).
+Result: `{ ok: true }`. An issue the person is taken off leaves My issues.
 
 ### `work_options`
 

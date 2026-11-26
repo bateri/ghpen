@@ -80,10 +80,18 @@ pub fn reviews(direct: &[Pull], teams: &[Pull], reviewed: &[Pull]) -> Vec<Group<
 }
 
 /// My issues: by the status the issue has, in the order of a board; the ones that have none are Open.
+/// The ones closed lately are a folded group of their own, last (as Merged and Closed are of the pull
+/// requests).
 #[must_use]
 pub fn issues(issues: &[Issue]) -> Vec<Group<Issue>> {
     const ORDER: [&str; 3] = ["Todo", "In progress", "In review"];
-    let name_of = |issue: &Issue| issue.status.clone().unwrap_or_else(|| "Open".to_owned());
+    let name_of = |issue: &Issue| {
+        if issue.closed {
+            "Closed".to_owned()
+        } else {
+            issue.status.clone().unwrap_or_else(|| "Open".to_owned())
+        }
+    };
     let mut names: Vec<String> = Vec::new();
     for issue in issues {
         let name = name_of(issue);
@@ -96,6 +104,8 @@ pub fn issues(issues: &[Issue]) -> Vec<Group<Issue>> {
             0
         } else if let Some(at) = ORDER.iter().position(|known| known == name) {
             1 + at
+        } else if name == "Closed" {
+            1000
         } else if name == "Backlog" {
             100
         } else {
@@ -111,7 +121,7 @@ pub fn issues(issues: &[Issue]) -> Vec<Group<Issue>> {
                 .filter(|issue| name_of(issue) == name)
                 .cloned()
                 .collect();
-            let folded = name == "Backlog";
+            let folded = name == "Backlog" || name == "Closed";
             group(&format!("issues:{name}"), &name, rows, folded)
         })
         .collect()
@@ -275,6 +285,14 @@ mod tests {
         let names: Vec<&str> = board.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(names, ["Todo", "In progress", "Backlog"]);
         assert!(board[2].folded);
+        // The ones closed lately are last, folded, whatever status they had.
+        let mut gone = issue(4, Some("Todo"));
+        gone.closed = true;
+        let with_closed = super::issues(&[gone, issue(1, None), issue(2, Some("Backlog"))]);
+        let names: Vec<&str> = with_closed.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Open", "Backlog", "Closed"]);
+        assert!(with_closed[2].folded);
+        assert_eq!(with_closed[2].rows[0].number, 4);
     }
 
     #[test]

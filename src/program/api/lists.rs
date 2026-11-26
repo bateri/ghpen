@@ -325,7 +325,8 @@ pub fn snapshot(
                     messages(&groups::issues(issues), filter, folds, |issue| {
                         issue_row(issue, &short)
                     });
-                (groups, total, matched, issues.len())
+                let open = issues.iter().filter(|issue| !issue.closed).count();
+                (groups, total, matched, open)
             }),
     };
     Snapshot {

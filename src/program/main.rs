@@ -27,6 +27,7 @@ mod cli;
 #[cfg(test)]
 mod command_guards;
 mod command_line;
+mod expect;
 mod github;
 mod icons;
 mod model;
@@ -238,7 +239,17 @@ fn list(which: cli::list::Which, as_json: bool) -> Result<String, Failed> {
                 .graphql(
                     "MyIssues",
                     queries::MY_ISSUES,
-                    &json!({ "query": queries::search::assigned_issues() }),
+                    &json!({
+                        "query": queries::search::assigned_issues(),
+                        "closed": queries::search::closed_issues(&model::time::days_before(
+                            &model::time::day_of(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map_or(0, |since| since.as_secs()),
+                            ),
+                            session::LATELY_DAYS,
+                        )),
+                    }),
                     &never,
                 )
                 .and_then(|data| read::issues(&data))

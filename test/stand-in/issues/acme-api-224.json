@@ -28,7 +28,8 @@
     "assignees": {
      "nodes": [
       {
-       "login": "ada"
+       "login": "ada",
+       "id": "U_kgDOada"
       }
      ]
     },
@@ -53,7 +54,9 @@
        "body": "Agreed, both places."
       }
      ]
-    }
+    },
+    "viewerCanClose": true,
+    "viewerCanReopen": false
    }
   }
  }

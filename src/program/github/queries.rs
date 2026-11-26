@@ -9,7 +9,7 @@ repository { nameWithOwner } author { login } reviewRequests { totalCount } \
 statusCheckRollup { state contexts(first: 100) { nodes { __typename \
 ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } }";
 
-pub const VIEWER: &str = "query Viewer { viewer { login } }";
+pub const VIEWER: &str = "query Viewer { viewer { login id } }";
 
 /// My open pull requests alone: what is asked while the checks of some of them run, to see them end.
 #[must_use]
@@ -52,7 +52,11 @@ pub const SEARCH_ISSUES: &str = "query SearchIssues($query: String!) { search(qu
 nodes { ... on Issue { id number title url updatedAt closed repository { nameWithOwner } \
 labels(first: 6) { nodes { name color } } status { name } } } } }";
 
-pub const MY_ISSUES: &str = "query MyIssues($query: String!) { search(query: $query, type: ISSUE, first: 50) { \
+/// My issues: the open ones assigned to the person, and the ones closed lately (a group of its own).
+pub const MY_ISSUES: &str = "query MyIssues($query: String!, $closed: String!) { search(query: $query, type: ISSUE, first: 50) { \
+nodes { ... on Issue { id number title url updatedAt closed repository { nameWithOwner } \
+labels(first: 6) { nodes { name color } } status { name } } } } \
+closed: search(query: $closed, type: ISSUE, first: 30) { \
 nodes { ... on Issue { id number title url updatedAt closed repository { nameWithOwner } \
 labels(first: 6) { nodes { name color } } status { name } } } } }";
 
@@ -96,6 +100,11 @@ pub mod search {
     #[must_use]
     pub fn assigned_issues() -> String {
         "is:issue is:open assignee:@me archived:false sort:updated-desc".to_owned()
+    }
+    /// The issues assigned to the person that were closed since `since` (a day).
+    #[must_use]
+    pub fn closed_issues(since: &str) -> String {
+        format!("is:issue is:closed assignee:@me archived:false closed:>={since} sort:updated-desc")
     }
 }
 

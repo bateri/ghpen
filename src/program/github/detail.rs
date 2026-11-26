@@ -6,15 +6,17 @@ use serde_json::{Value, json};
 
 use super::{Client, Problem, validate};
 use crate::model::detail::{
-    BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, DiscussionDetail, ENTRIES_MOST,
-    Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related,
-    ReviewDetail, ThreadRow, cut, merge_line,
+    ActionFacts, BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, DiscussionDetail,
+    ENTRIES_MOST, Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person,
+    PullDetail, Related, ReviewDetail, ThreadRow, cut, merge_line, pull_action,
 };
 use crate::work::handoff::Thread;
 
 const PULL: &str = "query PullDetail($owner: String!, $name: String!, $number: Int!) { \
-repository(owner: $owner, name: $name) { pullRequest(number: $number) { id number title url body isDraft state \
-mergeable mergeStateStatus reviewDecision headRefName baseRefName additions deletions viewerDidAuthor \
+repository(owner: $owner, name: $name) { viewerPermission mergeCommitAllowed squashMergeAllowed \
+rebaseMergeAllowed viewerDefaultMergeMethod pullRequest(number: $number) { id number title url body isDraft state \
+mergeable mergeStateStatus reviewDecision headRefName headRefOid baseRefName additions deletions viewerDidAuthor \
+viewerCanClose viewerCanReopen \
 authorAssociation author { login } \
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } } \
 latestReviews(first: 20) { nodes { state author { login } } } \
@@ -29,7 +31,8 @@ reviews(last: 30) { nodes { author { login } createdAt state body } } } } }";
 
 const ISSUE: &str = "query IssueDetail($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { id number title url body closed createdAt \
-authorAssociation author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login } } \
+stateReason viewerCanClose viewerCanReopen \
+authorAssociation author { login } labels(first: 10) { nodes { name color } } assignees(first: 10) { nodes { login id } } \
 milestone { title } status { name } \
 comments(last: 30) { nodes { author { login } createdAt body } } } } }";
 
@@ -44,6 +47,11 @@ const DISCUSSION: &str = "query DiscussionDetail($owner: String!, $name: String!
 repository(owner: $owner, name: $name) { discussion(number: $number) { id number title url body createdAt \
 category { name } author { login } answer { id } \
 comments(last: 30) { nodes { author { login } createdAt body } } } } }";
+
+/// Whether the repository merges through a queue: asked on its own, for an open pull request, and a
+/// failure of it leaves the pull request as it is (no queue is said).
+const QUEUE: &str = "query PullQueue($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { isMergeQueueEnabled } } }";
 
 const LINKS: &str = "query IssueLinks($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { issue(number: $number) { \
@@ -277,11 +285,8 @@ fn files_of(pull: &Value) -> (Vec<FileRow>, u64) {
 ///
 /// GitHub has no such pull request, or told it in a form this pen does not read.
 pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
-    let Some(pull) = data
-        .get("repository")
-        .and_then(|repository| repository.get("pullRequest"))
-        .filter(|pull| !pull.is_null())
-    else {
+    let repository = data.get("repository").unwrap_or(&Value::Null);
+    let Some(pull) = repository.get("pullRequest").filter(|pull| !pull.is_null()) else {
         return Err(Problem::Failed(
             "GitHub has no such pull request".to_owned(),
         ));
@@ -355,7 +360,42 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
         conversation: entries(comments, reviews),
         threads,
         resolved,
+        can_close: flag(pull, "viewerCanClose"),
+        can_reopen: flag(pull, "viewerCanReopen"),
+        head_oid: text(pull, "headRefOid").to_owned(),
+        action: pull_action(&ActionFacts {
+            state,
+            draft,
+            merge_state: text(pull, "mergeStateStatus"),
+            permission: text(repository, "viewerPermission"),
+            did_author: flag(pull, "viewerDidAuthor"),
+            queue: false,
+            merge_commit: flag(repository, "mergeCommitAllowed"),
+            squash: flag(repository, "squashMergeAllowed"),
+            rebase: flag(repository, "rebaseMergeAllowed"),
+            default_method: text(repository, "viewerDefaultMergeMethod"),
+        }),
     })
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// What `PullQueue` told, put on `pull`: where the repository merges through a queue the action is not
+/// a merge the person makes from here.
+pub fn read_queue(pull: &mut PullDetail, data: &Value) {
+    let queued = data
+        .get("repository")
+        .and_then(|home| home.get("pullRequest"))
+        .is_some_and(|found| flag(found, "isMergeQueueEnabled"));
+    if queued
+        && let Some(action) = pull.action.as_mut()
+        && action.kind == "merge"
+    {
+        action.enabled = false;
+        action.why = Some("This repository merges through a queue: open it on GitHub".to_owned());
+    }
 }
 
 /// The conversations on the code of the pull request: the ones not resolved, each by its first comment,
@@ -456,6 +496,20 @@ pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
                 .collect(),
             Vec::new(),
         ),
+        can_close: flag(issue, "viewerCanClose"),
+        can_reopen: flag(issue, "viewerCanReopen"),
+        reason: match text(issue, "stateReason") {
+            "COMPLETED" => Some("completed"),
+            "NOT_PLANNED" => Some("not-planned"),
+            "DUPLICATE" => Some("duplicate"),
+            _ => None,
+        }
+        .filter(|_| flag(issue, "closed")),
+        assigned: false,
+        assignee_ids: nodes(issue, "assignees")
+            .map(|who| text(who, "id").to_owned())
+            .filter(|id| !id.is_empty())
+            .collect(),
         sub_issues: Vec::new(),
         pulls: Vec::new(),
     })
@@ -565,7 +619,23 @@ impl Client {
             &json!({ "owner": owner, "name": name, "number": number }),
             stopped,
         )?;
-        read_pull(&data, repo)
+        let mut read = read_pull(&data, repo)?;
+        // (Whether a queue is in the way is a part of the page that GitHub may not tell: asked on its
+        // own, for a pull request that can be merged, and a failure of it leaves the rest as it is.)
+        if read
+            .action
+            .as_ref()
+            .is_some_and(|action| action.kind == "merge")
+            && let Ok(queue) = self.graphql(
+                "PullQueue",
+                QUEUE,
+                &json!({ "owner": owner, "name": name, "number": number }),
+                stopped,
+            )
+        {
+            read_queue(&mut read, &queue);
+        }
+        Ok(read)
     }
 
     /// The conversations of the pull request `number` of `repo` that are not resolved, for the file an
@@ -832,5 +902,46 @@ mod tests {
             assert!(!outside(&json!({ "authorAssociation": each })), "{each}");
         }
         assert!(!outside(&json!({})));
+    }
+
+    #[test]
+    fn what_the_person_may_do_is_read_with_the_pull_request_and_the_issue() {
+        let pull: Value = serde_json::from_str(include_str!(
+            "../../../test/stand-in/pulls/acme-api-231.json"
+        ))
+        .unwrap();
+        let mut read = read_pull(&pull["data"], "acme/api").unwrap();
+        assert!(read.can_close && !read.can_reopen);
+        assert_eq!(read.head_oid.len(), 40);
+        let action = read.action.clone().unwrap();
+        assert_eq!(action.kind, "merge");
+        assert_eq!(action.default, Some("squash"));
+        // A repository that merges through a queue is not merged into from here.
+        read_queue(
+            &mut read,
+            &json!({ "repository": { "pullRequest": { "isMergeQueueEnabled": true } } }),
+        );
+        let queued = read.action.unwrap();
+        assert!(!queued.enabled);
+        assert!(queued.why.unwrap().contains("queue"));
+        let issue: Value = serde_json::from_str(include_str!(
+            "../../../test/stand-in/issues/acme-api-224.json"
+        ))
+        .unwrap();
+        let read = read_issue(&issue["data"], "acme/api").unwrap();
+        assert!(read.can_close && !read.can_reopen);
+        assert_eq!(read.reason, None);
+        // A closed issue says why it was closed, and the ids of its assignees stay with the program.
+        let mut closed = issue;
+        closed["data"]["repository"]["issue"]["closed"] = true.into();
+        closed["data"]["repository"]["issue"]["stateReason"] = "NOT_PLANNED".into();
+        let read = read_issue(&closed["data"], "acme/api").unwrap();
+        assert_eq!(read.reason, Some("not-planned"));
+        assert!(!read.assignee_ids.is_empty());
+        assert!(
+            !serde_json::to_string(&read)
+                .unwrap()
+                .contains("assigneeIds")
+        );
     }
 }
