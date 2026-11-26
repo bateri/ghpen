@@ -202,15 +202,16 @@ pub fn start(env: &Env<'_>, request: &Request<'_>) -> Result<Started, Refused> {
         elsewhere: request.elsewhere,
     };
     let prompt = handoff::prompt(&context, &plan, request.words);
-    // Claude's session is named for the item: its reference and its title, made one short line.
+    // Claude's session is named for the item by its reference, which was checked (`validate`): the title
+    // and the rest of what others wrote are in the file, not in a command line.
     let reference = item.reference();
-    let name = agents::session_name(&reference, &item.title);
+    let name = Some(reference.as_str());
     let pane = bateri::launch(
         env.runner,
         request.place,
         &here,
         &reference,
-        &request.agent.command(name.as_deref(), &prompt),
+        &request.agent.command(name, &prompt),
     )
     .map_err(|no| {
         // Nothing runs there, so the file made for it goes. (Where a pane may be there, it is left what

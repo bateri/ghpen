@@ -150,8 +150,8 @@ resolved and the lines of up to three failed checks; writes them to a file in
 after 14 days), framed as written by other people; and makes the pane running the agent with a prompt that
 is ghpen's own sentences: the place of the file, the task, `gh pr checkout n -R repo`, the worktree rule and,
 last, after a line that says whose they are, the person's own words. Nothing of what others wrote on
-GitHub is in a command line but the title, as one word of Claude's session name (`--name=`); no flag lets
-the agent past its questions. A pull request of another repository than the folder's is worked on in a new
+GitHub is in a command line (not even the title): Claude's session is named by the reference,
+`--name=acme/api#231`; no flag lets the agent past its questions. A pull request of another repository than the folder's is worked on in a new
 worktree: the prompt says to look for the repository beside the folder, or to take it with `gh repo clone`.
 Errors: `unavailable` where nothing can be started (the words of `work_options`, or bateri's own where it
 said no, or where GitHub did not answer). What was chosen is kept in `prefs.json`; the same call twice

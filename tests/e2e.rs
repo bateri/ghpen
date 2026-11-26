@@ -539,15 +539,18 @@ fn work_start_hands_the_pull_request_to_bateri_with_a_private_file_and_nothing_o
     let prompt = call.last().expect("a prompt");
     assert!(prompt.contains("acme/api#231"), "{prompt}");
     assert!(prompt.ends_with("push when the checks pass"), "{prompt}");
-    // Nothing of what others wrote on GitHub is in a command line but the title, as one word of Claude's
-    // session name: not the description, the comments, the lines of a log, the conversations.
+    // Nothing of what others wrote on GitHub is in a command line: not the title, the description, the
+    // comments, the lines of a log, the conversations, the names of people. Claude's session is named
+    // by the reference, which was checked.
     let argv = call.join("\u{1}");
     for text in [
+        "Add per-key rate limits",
         "Small change",
         "Does the window reset on deploy",
         "left: Some(60)",
         "--- FAIL",
         "kofi-dev",
+        "deniz",
     ] {
         assert!(!argv.contains(text), "{text:?} is in the argv: {call:?}");
     }
@@ -555,8 +558,7 @@ fn work_start_hands_the_pull_request_to_bateri_with_a_private_file_and_nothing_o
         .iter()
         .filter(|word| word.starts_with("--name="))
         .collect();
-    assert_eq!(named.len(), 1, "{call:?}");
-    assert!(named[0].contains("acme/api#231"), "{named:?}");
+    assert_eq!(named, ["--name=acme/api#231"], "{call:?}");
     // No flag lets the agent past its questions.
     for word in call {
         let word = word.to_lowercase();
