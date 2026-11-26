@@ -56,10 +56,76 @@
     "reviewThreads": {
      "nodes": [
       {
-       "isResolved": false
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/api/limits.rs",
+       "line": 42,
+       "comments": {
+        "totalCount": 3,
+        "nodes": [
+         {
+          "author": {
+           "login": "deniz"
+          },
+          "createdAt": "2026-11-09T10:00:00Z",
+          "body": "This 600 should come from the plan, not a constant."
+         }
+        ]
+       }
       },
       {
-       "isResolved": false
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/api/window.rs",
+       "line": 18,
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "author": {
+           "login": "deniz"
+          },
+          "createdAt": "2026-11-09T10:05:00Z",
+          "body": "Reset the window on the minute, not on the first hit."
+         }
+        ]
+       }
+      },
+      {
+       "isResolved": true,
+       "isOutdated": false,
+       "path": "src/lib.rs",
+       "line": 1,
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-06T10:00:00Z",
+          "body": "Fixed."
+         }
+        ]
+       }
+      },
+      {
+       "isResolved": true,
+       "isOutdated": false,
+       "path": "src/lib.rs",
+       "line": 1,
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-06T10:00:00Z",
+          "body": "Fixed."
+         }
+        ]
+       }
       }
      ]
     },

@@ -48,9 +48,16 @@ Enter (or a click) opens it. The merge line says in one sentence why it cannot m
 fail or still run (a failed check unfolds to the lines around its error), who reviewed and who is waited for,
 the files with their diffstat, the description and the conversation. The panel follows the cursor and is sized
 by its edge; where the pane is too narrow for both, it has the pane. An issue shows its labels, assignees,
-milestone, sub-issues and the pull request that closes it.
+milestone, sub-issues and the pull request that closes it. Each conversation on the code that is not resolved
+is a block of its own (where it is, who began it, how many answered); `C` goes to the first. What the pointer
+does has a key: `D` opens the diff from the first file, `E` unfolds the lines of a failed check, and `?` writes
+every key once.
 
 <img src="docs/pull-panel.png" width="720" alt="a pull request beside the list: why it cannot merge, its checks, review and files">
+
+<img src="docs/conversation.png" width="720" alt="C goes to the conversations on the code that are not resolved, each by its first comment">
+
+<img src="docs/keys.png" width="720" alt="the card of keys: each key once, in groups">
 
 ### Reviews, issues and the Inbox
 

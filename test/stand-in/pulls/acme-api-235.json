@@ -50,13 +50,58 @@
     "reviewThreads": {
      "nodes": [
       {
-       "isResolved": false
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/audit/export.rs",
+       "line": 57,
+       "comments": {
+        "totalCount": 2,
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-10T09:00:00Z",
+          "body": "Flush every 1000 rows, not every row."
+         }
+        ]
+       }
       },
       {
-       "isResolved": false
+       "isResolved": false,
+       "isOutdated": true,
+       "path": "src/audit/export.rs",
+       "line": 88,
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-10T09:10:00Z",
+          "body": "This can be a const."
+         }
+        ]
+       }
       },
       {
-       "isResolved": false
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "docs/export.md",
+       "line": 3,
+       "comments": {
+        "totalCount": 1,
+        "nodes": [
+         {
+          "author": {
+           "login": "mert"
+          },
+          "createdAt": "2026-11-10T09:20:00Z",
+          "body": "Say which format it writes."
+         }
+        ]
+       }
       }
      ]
     },

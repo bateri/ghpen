@@ -24,6 +24,8 @@
 
 mod api;
 mod cli;
+#[cfg(test)]
+mod command_guards;
 mod command_line;
 mod github;
 mod icons;

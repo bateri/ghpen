@@ -190,6 +190,9 @@ pub struct State {
     pub signing_in: bool,
     /// The agents at work, by the reference of what they work on (`acme/api#231`).
     pub working: std::collections::HashMap<String, Working>,
+    /// The file of the pull request or the issue each agent started in this run was handed (by the
+    /// reference it works on): it is not put away while the agent is watched.
+    pub contexts: std::collections::HashMap<String, std::path::PathBuf>,
     /// The checks of the person's pull requests that ended while they were seen to run.
     pub ended: Ended,
     /// A notification was marked read while the notifications were being asked for: what comes may have
@@ -382,9 +385,18 @@ impl Session {
 
     /// An agent was started in `pane` on `reference`: it has its mark at once, before the next look at
     /// the panes finds it.
-    pub fn started(&self, reference: &str, agent: &'static str, pane: &str) {
+    pub fn started(
+        &self,
+        reference: &str,
+        agent: &'static str,
+        pane: &str,
+        context: &std::path::Path,
+    ) {
         {
             let mut state = self.state();
+            state
+                .contexts
+                .insert(reference.to_owned(), context.to_path_buf());
             state.working.insert(
                 reference.to_owned(),
                 Working {
@@ -396,6 +408,23 @@ impl Session {
             state.generation += 1;
         }
         self.shared.changed.notify_all();
+    }
+
+    /// Puts away the folders of old runs in the state folder (`handoff::prune`), except those of the
+    /// agents started in this run that are still at work. Says how many went.
+    pub fn tidy(&self) -> usize {
+        let Some(state) = self.paths.state.as_deref() else {
+            return 0;
+        };
+        let in_use: Vec<std::path::PathBuf> = {
+            let mut held = self.state();
+            let State {
+                working, contexts, ..
+            } = &mut *held;
+            contexts.retain(|reference, _| working.contains_key(reference));
+            contexts.values().cloned().collect()
+        };
+        crate::work::handoff::prune(state, self.now(), &in_use)
     }
 
     /// Takes the keyboard to the pane of the agent at work on `reference`.
@@ -1555,5 +1584,41 @@ mod tests {
             1000
         ));
         assert_eq!(state.paused, Some(Some(1060)));
+    }
+
+    #[test]
+    fn the_file_of_an_agent_started_in_this_run_and_still_watched_is_not_put_away() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        // A folder of a run long past, as the pen names them: a stamp, a dash and the reference.
+        let folder = state.join("work").join(format!(
+            "{}-acme-api-231",
+            crate::work::handoff::stamp(1_000_000)
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("context.md");
+        std::fs::write(&file, "the file").unwrap();
+        let session = Session::new(
+            Arc::new(Counting::default()) as Arc<dyn Gh>,
+            Paths {
+                state: Some(state.clone()),
+            },
+            Setup {
+                path: Vec::new(),
+                in_bateri: false,
+                folder: None,
+            },
+            Arc::new(NoRunner),
+            Duration::from_secs(3600),
+        );
+        session.started("acme/api#231", "Claude", "p1", &file);
+        // The agent is at work: its file stays however old.
+        assert_eq!(session.tidy(), 0);
+        assert!(file.exists());
+        // It is gone from the panes: the file goes.
+        session.state().working.clear();
+        assert_eq!(session.tidy(), 1);
+        assert!(!file.exists());
+        assert!(session.state().contexts.is_empty());
     }
 }

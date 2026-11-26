@@ -269,9 +269,10 @@ function panel.scroll_by(points, to)
 	return true
 end
 
--- Takes the box to the conversation.
+-- Takes the box to the conversation: to the first conversation on the code that is not resolved where
+-- there is one, else to the start of the conversation.
 function panel.to_conversation()
-	local at, box = b.layout.bounds("panel-conversation"), b.layout.bounds(SCROLL)
+	local at, box = b.layout.bounds("panel-thread") or b.layout.bounds("panel-conversation"), b.layout.bounds(SCROLL)
 	if at == nil or box == nil then
 		return false
 	end
@@ -390,7 +391,7 @@ end
 -- The tone of the merge line: its mark and its colour.
 local TONES = {
 	ok = { icons.tick, "success" },
-	warn = { function() return icons.cross("warning") end, "warning" },
+	warn = { icons.warn, "warning" },
 	wait = { function() return icons.ring("warning") end, "warning" },
 	bad = { icons.cross, "error" },
 	dim = { icons.ring, "dim" },
@@ -580,6 +581,58 @@ function panel.view(width)
 			:child(body(info, entry, detail))
 	)
 	return b.div():row():w(width):no_shrink():min_h(0):child(content)
+end
+
+-- How many checks of the pull request open have failed and have lines to read.
+function panel.failing()
+	local detail = panel.detail()
+	local count = 0
+	if P.open ~= nil and detail ~= nil and detail.checks ~= nil then
+		for _, row in detail.checks.rows do
+			if row.state == "fail" and row.job ~= nil then
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+-- Unfolds the lines of the next failed check and folds the one that was unfolded (the keyboard's way to
+-- every line of the checks: the first press unfolds the first, the next goes on, the last folds it).
+function panel.next_check()
+	local detail = panel.detail()
+	if P.open == nil or detail == nil or detail.checks == nil then
+		return true
+	end
+	local failing = {}
+	for index, row in detail.checks.rows do
+		if row.state == "fail" and row.job ~= nil then
+			failing[#failing + 1] = index
+		end
+	end
+	local at = nil
+	for position, index in failing do
+		if P.folded[check_key(detail.checks.rows[index])] then
+			at = position
+		end
+	end
+	if at ~= nil then
+		toggle_check(failing[at])
+	end
+	local after = failing[(at or 0) + 1]
+	if after ~= nil then
+		toggle_check(after)
+	end
+	return true
+end
+
+-- The diff of the pull request open, from its first file (`n` and `p` go on from there).
+function panel.open_diff()
+	local detail = panel.detail()
+	if P.open ~= nil and detail ~= nil and detail.files ~= nil and #detail.files > 0 then
+		return diff.show(P.open, detail.files, 1)
+	end
+	return true
 end
 
 -- --- What the person does ------------------------------------------------------------------------

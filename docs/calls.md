@@ -75,13 +75,13 @@ allows of each) and `number` (1 or more). Result: `nodeId`, `id` (`owner/name#nu
 opened it), `outside` (left out unless the person who wrote it has not written to the project before: a
 first-time contributor), `conflicting` (left out unless it cannot be merged as it is, its branch and the
 base having changes that meet), `merge` (one sentence: why it cannot be merged yet, or that it can; `Merged`, `Closed without
-merging`, `This is a draft`, `Conflicts with main must be resolved`, `Blocked: 1 check failing, changes
+merging`, `This is a draft`, `This branch has conflicts that must be resolved`, `Blocked: 1 check failing, changes
 requested` (what stops it: a check that failed, a change asked for; a check still running is not said
 beside them), `Waiting: review required, 1 check running` (what is waited for), `Checking whether it can
 merge`, `Behind main: update the branch`, `Ready to merge`) and `tone` (`ok`, `warn` (a conflict), `wait`,
 `bad` or `dim`), `checks`, `review`, `files`, `filesTotal`, `additions`, `deletions`, `body`
-(Markdown, written by someone else: shown as text; at most 20000 characters, `bodyCut` says it was cut) and
-`conversation`.
+(Markdown, written by someone else: shown as text; at most 20000 characters, `bodyCut` says it was cut),
+`conversation`, `threads` and `resolved`.
 
 `checks` is `failed`, `running`, `passed`, `skipped` (counts) and `rows`: the failed ones, then those still
 running, each `name`, `state` (`fail` or `run`), `job` (the id of the job of GitHub Actions, where it is
@@ -90,8 +90,11 @@ one), `url` and `says` (what an older status says of itself; it has no log). `re
 `approved`, `changes`, `commented`, `dismissed`), `waiting` (whom a review is asked of and has not come
 from; the person is `you`) and `unresolved` (the conversations on the code that are not resolved). `files` are `path`, `status`,
 `additions`, `deletions` (at most 100). `conversation` is the comments and the reviews that say something,
-oldest first, at most 30: `kind` (`comment` or `review`), `author`, `at`, `state` (a review's verdict),
-`body` (at most 4000 characters) and `cut`.
+oldest first, the last 30 of them: `kind` (`comment` or `review`), `author`, `at`, `state` (a review's verdict),
+`body` (at most 4000 characters) and `cut`. `threads` are the conversations on the code that are not resolved
+(at most 100 are asked for), each by its first comment: `path`, `line` (left out where it has none), `outdated`
+(left out unless the code has changed since), `author`, `at`, `body` and `cut` (as above) and `replies` (how
+many answered it); `resolved` is how many conversations on the code are resolved.
 
 ### `issue`
 

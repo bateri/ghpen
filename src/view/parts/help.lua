@@ -13,8 +13,8 @@ local H = { open = false }
 -- The box of the card that scrolls.
 local SCROLL = "help/scroll"
 
--- The groups of the card, in the order they stand in the table.
-local ORDER = { "Move", "Pull request", "Copy", "Everywhere" }
+-- The groups of the card, in the order they stand.
+local ORDER = { "Move", "Pull request", "Diff", "Inbox", "Copy", "Everywhere" }
 
 function help.is_open()
 	return H.open
@@ -32,47 +32,56 @@ local function label(words)
 	return b.text(string.upper(words)):text_size(11.5):color("dim")
 end
 
--- The keys of a command, as caps, and its words. Three keys at most: the rest are in the table.
+-- The keys of a line, as caps, and its words (which wrap where the card is narrow). A command with no
+-- key is reached from the palette, and its line says so where the caps would stand.
 local function line(command, title)
-	local row = b.div():row():items_center():gap(8):h(22):no_shrink()
+	local row = b.div():row():items_start():gap(8):min_h(22):no_shrink()
+	local caps = b.div():row():items_center():gap(8):h(22):no_shrink()
+	if #command.keys == 0 then
+		caps:child(b.text("palette"):text_size(11.5):color("dim"))
+	end
 	for index, words in command.keys do
 		if index > 3 then
 			break
 		end
-		row:child(u:kbd(words))
+		caps:child(u:kbd(words))
 	end
-	row:child(b.text(title):text_size(13):truncate():min_w(0):grow(1))
+	row:child(caps)
+	row:child(b.div():row():items_center():min_h(22):grow(1):min_w(0):child(b.text(title):text_size(13):wrap():min_w(0):grow(1)))
 	return row
 end
 
--- Whether two commands have the same keys, in the same order.
-local function same_keys(a, b_)
-	if #a.keys ~= #b_.keys then
-		return false
-	end
-	for index, words in a.keys do
-		if b_.keys[index] ~= words then
-			return false
-		end
-	end
-	return true
-end
-
--- The commands of a group, a key said once: commands that have the same keys are one line.
-local function group(name)
-	local box = b.div():id("help/group/" .. name):col():gap(7):mb(18)
-	box:child(label(name))
-	local lines = {}
+-- The lines of the card by group: one for each set of keys, so that a key is written once (⌘Enter sends
+-- a review, a comment and starts an agent: one line), in the group of the first command that has them;
+-- a command with no key has a line of its own. A command can be left off (`card = false`) where another
+-- line says it.
+local function lines_by_group()
+	local by_group, seen = {}, {}
 	for _, command in commands.all() do
-		if command.group == name then
-			local last = lines[#lines]
-			if last ~= nil and same_keys(last.command, command) then
-				last.title = last.title .. ", " .. string.lower(string.sub(command.title, 1, 1)) .. string.sub(command.title, 2)
+		if command.card ~= false then
+			local signature = #command.keys > 0 and table.concat(command.keys, " ") or ("id:" .. command.id)
+			local found = seen[signature]
+			if found ~= nil then
+				found.title = found.title .. ", " .. string.lower(string.sub(command.title, 1, 1)) .. string.sub(command.title, 2)
 			else
-				lines[#lines + 1] = { command = command, title = command.title }
+				found = { command = command, title = command.title }
+				seen[signature] = found
+				local group = by_group[command.group]
+				if group == nil then
+					group = {}
+					by_group[command.group] = group
+				end
+				group[#group + 1] = found
 			end
 		end
 	end
+	return by_group
+end
+
+-- A group of the card: its name and its lines.
+local function group(name, lines)
+	local box = b.div():id("help/group/" .. name):col():gap(7):mb(18)
+	box:child(label(name))
 	for _, each in lines do
 		box:child(line(each.command, each.title))
 	end
@@ -83,7 +92,7 @@ function help.view(root)
 	if not H.open then
 		return
 	end
-	local width = math.min(640, S.width - 32)
+	local width = math.min(1040, S.width - 32)
 	local inner = width - 36
 	local body = b.div():col():p(16):pb(0):w(width)
 	local head = b.div():row():items_center():gap(8):mb(16):w(inner)
@@ -92,21 +101,32 @@ function help.view(root)
 	head:child(kit.button("help-close", "Close", { suffix = "Esc" }))
 	body:child(head)
 	local columns = b.div():row():items_start():gap(28):w(inner)
+	local by_group = lines_by_group()
+	local names, total = {}, 0
+	for _, name in ORDER do
+		if by_group[name] ~= nil then
+			names[#names + 1] = name
+			total += #by_group[name] + 2
+		end
+	end
 	if width >= 620 then
-		-- The left groups have short words; the room they leave is the right's, whose longest line
-		-- is whole. A narrower card has one column, so that no line of it is cut.
-		local left_width = 260
+		-- The groups are shared between two columns by how many lines they have; a narrower card has one
+		-- column, so that no line of it is cut.
+		local left_width = math.floor((inner - 28) / 2)
 		local left = b.div():col():w(left_width):no_shrink()
 		local right = b.div():col():w(inner - 28 - left_width):no_shrink()
-		for index, name in ORDER do
-			local side = index <= 2 and left or right
-			side:child(group(name))
+		local held = 0
+		for _, name in names do
+			local count = #by_group[name] + 2
+			local side = (held + count / 2 <= total / 2) and left or right
+			held += count
+			side:child(group(name, by_group[name]))
 		end
 		columns:child(left):child(right)
 	else
 		local single = b.div():col():w(inner):no_shrink()
-		for _, name in ORDER do
-			single:child(group(name))
+		for _, name in names do
+			single:child(group(name, by_group[name]))
 		end
 		columns:child(single)
 	end

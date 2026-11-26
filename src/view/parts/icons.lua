@@ -162,6 +162,16 @@ function icons.cross(color)
 	}):no_shrink()
 end
 
+-- A warning: a triangle with a stroke and a dot in it (a branch that conflicts).
+function icons.warn(color)
+	color = color or "warning"
+	return canvas({
+		b.path():move_to(7, 2.6):line_to(11.9, 11.2):line_to(2.1, 11.2):close():stroke(1.3, color),
+		b.path():move_to(7, 6):line_to(7, 8.3):stroke(1.4, color),
+		b.path():circle(7, 9.9, 0.75):fill(color),
+	}):no_shrink()
+end
+
 -- A check that was skipped: a dash.
 function icons.skip(color)
 	return canvas({ b.path():move_to(4, 7):line_to(10, 7):stroke(1.6, color or "dim") }):no_shrink()

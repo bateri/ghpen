@@ -47,7 +47,7 @@ commands.when.keyed = function()
 	return S.screen ~= "boot" and not modal()
 end
 commands.when.chord = function()
-	return (S.screen == "list" or S.screen == "diff") and not modal()
+	return (S.screen == "list" or S.screen == "diff" or S.screen == "missing" or S.screen == "signed_out") and not modal()
 end
 -- The diff of a file has the pane.
 commands.when.diffing = function()
@@ -150,6 +150,24 @@ commands.when.unread = function()
 end
 commands.when.signed_out = function()
 	return S.screen == "signed_out" and not modal()
+end
+-- `gh` is not installed.
+commands.when.no_gh = function()
+	return S.screen == "missing" and not modal()
+end
+-- A pull request open, with files whose diff can be had.
+commands.when.filed = function()
+	local detail = panel.detail()
+	return commands.when.pulled()
+		and detail ~= nil
+		and detail.files ~= nil
+		and #detail.files > 0
+		and not review.is_open()
+		and not work.is_open()
+end
+-- A pull request open, with a check that failed and has lines to read.
+commands.when.failing = function()
+	return commands.when.pulled() and panel.failing() > 0 and not review.is_open() and not work.is_open()
 end
 
 -- The review form of the pull request the panel has open (the panel's Review).
@@ -282,6 +300,14 @@ local function command(id)
 			act.search("pulls", text, "Search: " .. text)
 			return head.leave()
 		end
+	elseif id == "open_cli" then
+		return { link = screens.CLI_URL }
+	elseif id == "sign_in" then
+		act.sign_in()
+	elseif id == "diff_open" then
+		return panel.open_diff()
+	elseif id == "check_lines" then
+		return panel.next_check()
 	elseif id == "palette" then
 		palette.show()
 	elseif id == "help" then
@@ -427,6 +453,10 @@ local function render(size, now, reduce_motion)
 		panel.close()
 		diff.close()
 	end
+	-- (The keys the buttons of this render carry are told as they are drawn.)
+	for key in kit.shown_keys do
+		kit.shown_keys[key] = nil
+	end
 	diff.begin()
 	panel.begin()
 	S.panel_open = S.screen == "list" and panel.is_open()
@@ -444,9 +474,11 @@ local function render(size, now, reduce_motion)
 	elseif S.screen == "missing" then
 		root:child(screens.missing())
 		root:child(status.connect())
+		palette.view(root)
 	elseif S.screen == "signed_out" then
 		root:child(screens.signed_out())
 		root:child(status.connect())
+		palette.view(root)
 	elseif S.screen == "diff" then
 		root:child(diff.view())
 		root:child(status.diff():no_shrink())

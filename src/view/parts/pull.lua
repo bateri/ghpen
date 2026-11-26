@@ -309,15 +309,70 @@ function pull.entry(entry, index)
 	return box
 end
 
+-- A conversation on the code that is not resolved: where it is (dim), who began it and when, what they
+-- said, and how many answered, with a bar at its side. The first one is what `C` goes to.
+local function thread_block(thread, index)
+	local place = thread.path
+	if thread.line ~= nil then
+		place = place .. ":" .. thread.line
+	end
+	local box = b.div():col():gap(4):grow(1):min_w(0)
+	box:child(b.text(place):text_size(SIZE.tiny):color("dim"):truncate():min_w(0))
+	local head = b.div():row():wrap():gap(8):items_center():no_shrink()
+	head:child(b.text(thread.author):weight(700):no_shrink())
+	head:child(b.text(words.date(thread.at)):color("dim"):no_shrink())
+	if thread.outdated then
+		head:child(b.text("the code has changed since"):text_size(SIZE.tiny):color("dim"):no_shrink())
+	end
+	box:child(head)
+	local text = words.markdown("t" .. index, thread.body)
+	if text ~= nil then
+		box:child(text)
+	end
+	if thread.cut then
+		box:child(b.text("The rest is on GitHub"):text_size(SIZE.small):color("dim"))
+	end
+	box:child(
+		b.text(thread.replies == 0 and "No replies" or string.format("%d %s", thread.replies, plural(thread.replies, "reply", "replies")))
+			:text_size(SIZE.tiny)
+			:color("dim")
+	)
+	local block = b.div():row():gap(10):no_shrink():child(b.div():w(2):no_shrink():rounded(1):bg(b.alpha("foreground", 0.2))):child(box)
+	if index == 1 then
+		block:id("panel-thread")
+	end
+	return block
+end
+
+-- The line that says how many conversations on the code are resolved: one dim line, nothing to open.
+local function resolved_line(count)
+	return b.div()
+		:row()
+		:items_center()
+		:gap(9)
+		:h(24)
+		:no_shrink()
+		:child(icons.tick("dim"))
+		:child(b.text(string.format("%d resolved %s", count, plural(count, "conversation", "conversations"))):color("dim"))
+end
+
 local function conversation(d)
-	if #d.conversation == 0 then
+	local threads, resolved = d.threads or {}, d.resolved or 0
+	local total = #d.conversation + #threads + resolved
+	if total == 0 then
 		return nil
 	end
 	local content = b.div():col():gap(16):no_shrink():id("panel-conversation")
 	for index, entry in d.conversation do
 		content:child(pull.entry(entry, index))
 	end
-	return words.section(words.heading("Conversation", #d.conversation), content)
+	for index, thread in threads do
+		content:child(thread_block(thread, index))
+	end
+	if resolved > 0 then
+		content:child(resolved_line(resolved))
+	end
+	return words.section(words.heading("Conversation", total), content)
 end
 
 -- The body of the panel of a pull request, whose answer is `d`.

@@ -32,6 +32,11 @@
 - **More, and search.** The card of lists (`g`, or More) finds the pull requests and issues of the folder's
   repository, and typing words offers to search GitHub for them; `⌘Enter` in the filter does the same.
   Esc goes back to the list you came from.
+- **Conversations on the code.** Each unresolved conversation is a block in the conversation of a pull
+  request (where it is, who began it, how many answered); the resolved ones are one line, and `C` goes to
+  the first block.
+- **What the pointer does has a key.** `D` opens the diff from the first file, `E` unfolds the lines of a
+  failed check, and the palette (`⌘K`) is there on the sign-in screens. The card of keys writes each key once.
 - **Copy keys.** `⌘⇧B` copies the branch, `⌘⇧L` the link, `⌘⇧I` the reference, and the palette copies the
   `gh pr checkout` command.
 - **It asks GitHub through `gh`.** Whatever `gh` is signed in to is what ghpen shows; ghpen holds no

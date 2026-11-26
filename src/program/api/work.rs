@@ -268,7 +268,12 @@ fn start(session: &Session, params: Hand) -> Result<StartedMessage, Failure> {
     .map_err(|refused| match refused {
         Refused::Unavailable(words) | Refused::Failed(words) => Failure::Unavailable(words),
     })?;
-    session.started(&item.reference(), agent.name(), &started.pane);
+    session.started(
+        &item.reference(),
+        agent.name(),
+        &started.pane,
+        &started.context,
+    );
     if let Some(state) = state {
         // (What the person chose is kept for the next form, and the files of runs long past are put
         // away; neither is worth failing a start for.)
@@ -277,7 +282,7 @@ fn start(session: &Session, params: Hand) -> Result<StartedMessage, Failure> {
             kept.folder = Some(folder.id().to_owned());
             kept.place = Some(params.place);
         });
-        handoff::prune(state, session.now(), &[]);
+        session.tidy();
     }
     Ok(StartedMessage {
         pane: started.pane,

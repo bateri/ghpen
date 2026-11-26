@@ -55,7 +55,8 @@ function palette.show()
 	-- The commands that can be done now, made as the palette opens (while the page has the keyboard,
 	-- which is what most of them need) and kept until it closes.
 	P.items = commands.items()
-	P.filters = true
+	-- (Where there is no list a filter of it is not offered.)
+	P.filters = S.screen ~= "missing" and S.screen ~= "signed_out"
 	-- A palette of its own each time: the host keeps the text of a field of the same name, and one
 	-- opened again would begin with the words of the last.
 	P.serial += 1

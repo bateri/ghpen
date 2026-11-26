@@ -109,6 +109,10 @@ end
 -- press on anything else.
 local buttons = {}
 
+-- The keys the buttons drawn in this render carry in them (`o.suffix`, as written): the line of keys
+-- leaves out a key that a button on the page shows already.
+local shown_keys = {}
+
 -- A button: a verb, the key that does the same dim inside it. `o`: `primary`, `disabled`, `suffix`
 -- (the key, as it is written), `tip`, `busy` (a turning picture before the words), `small`, `bar` (the
 -- size of the buttons in the bar of the selection, which is as high as the line of keys), `bold`, `count` (a
@@ -119,6 +123,9 @@ local function button(id, label, o)
 	o = o or {}
 	local t = u.theme
 	buttons[id] = not o.disabled and true or nil
+	if o.suffix ~= nil and not o.disabled then
+		shown_keys[o.suffix] = true
+	end
 	local over = u:hovered(id) and not o.disabled
 	local held = over and u:pressed(id)
 	local ground, ink
@@ -231,6 +238,7 @@ return {
 	spinner = spinner,
 	button = button,
 	buttons = buttons,
+	shown_keys = shown_keys,
 	scroll_to = function(id, y, animate)
 		b.layout.scroll_to(id, { y = math.max(y, 0), animate = animate == true })
 	end,

@@ -7,6 +7,7 @@ local commands = require("./commands")
 local head = require("./head")
 local list = require("./list")
 local panel = require("./panel")
+local help = require("./help")
 local review = require("./review")
 local work = require("./work")
 
@@ -64,8 +65,22 @@ local function hint(ids, words)
 	return keyed(specs, words)
 end
 
+-- The items of a group of the line, but those whose key a button on the page carries already (a key is
+-- written once on a screen: "Try again" has the key of refresh in it, and the line does not say it too).
+local function unshown(group)
+	local kept = {}
+	for _, item in group do
+		local label = commands.label(item.key)
+		if label == nil or not kit.shown_keys[label] then
+			kept[#kept + 1] = item
+		end
+	end
+	return kept
+end
+
 -- The line of keys, of the items `parts` (`start`, `finish`), each as wide as it is laid out.
 local function line(parts)
+	parts = { start = unshown(parts.start or {}), finish = unshown(parts.finish or {}) }
 	for _, group in { parts.start or {}, parts.finish or {} } do
 		for _, item in group do
 			if item.width == nil and type(item.words) ~= "string" then
@@ -98,7 +113,15 @@ function status.finish()
 	return finish
 end
 
+-- Where the card of keys is open the line says nothing: the card says every key once.
+local function under_the_card()
+	return help.is_open()
+end
+
 function status.view()
+	if under_the_card() then
+		return line({ start = {}, finish = {} })
+	end
 	local start = {}
 	local typing = head.typing()
 	if head.typing() and head.words() ~= "" then
@@ -178,6 +201,9 @@ end
 
 -- The line of the diff of a file: the editor's keys read it.
 function status.diff()
+	if under_the_card() then
+		return line({ start = {}, finish = {} })
+	end
 	local start = {}
 	start[#start + 1] = { key = "move", words = hint({ "up", "down" }, "scroll"), priority = 8 }
 	start[#start + 1] = { key = "page", words = keyed({ "space" }, "page down"), priority = 6 }
@@ -191,7 +217,11 @@ function status.empty()
 end
 
 function status.connect()
-	return line({ start = { { key = "next", words = keyed({ "tab" }, "next"), priority = 5 } } })
+	return line({
+		start = { { key = "next", words = keyed({ "tab" }, "next"), priority = 5 } },
+		-- (The palette holds what the screen's buttons do.)
+		finish = { { key = "palette", words = hint({ "palette" }, "commands"), press = true, tip = "Find a command", priority = 2 } },
+	})
 end
 
 function status.action(action)

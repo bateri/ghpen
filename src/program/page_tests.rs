@@ -980,7 +980,7 @@ fn the_panel_follows_the_cursor_once_it_rests_and_asks_github_once_for_each() {
     page.wait_for(WITHIN, |page| page.says("acme/web #96"))
         .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
     assert!(
-        page.says("Conflicts with main must be resolved"),
+        page.says("This branch has conflicts that must be resolved"),
         "{}",
         said(&page)
     );
@@ -1073,6 +1073,121 @@ fn a_review_asked_of_the_person_says_what_it_waits_for_and_names_them_as_you() {
     assert!(page.says("3 unresolved conversations"), "{}", said(&page));
     assert!(pressable(&page, "panel-unresolved"), "{}", said(&page));
     assert!(!page.says("Blocked"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_conversations_on_the_code_are_blocks_and_c_goes_to_the_first_of_them() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    // Out of view to begin with: the conversation is at the end of the panel.
+    let before = page.bounds("panel-thread").expect("the first block");
+    let scroll = page.bounds("panel-scroll").expect("the box that scrolls");
+    assert!(before.y > scroll.y + scroll.h, "{before:?} {scroll:?}");
+    page.press("c").expect("c");
+    page.wait_for(WITHIN, |page| {
+        page.says("This 600 should come from the plan, not a constant.")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.advance(0.8).expect("the scroll");
+    let text = said(&page);
+    for words in [
+        "src/api/limits.rs:42",
+        "src/api/window.rs:18",
+        "2 replies",
+        "No replies",
+        "2 resolved conversations",
+        "Reset the window on the minute, not on the first hit.",
+    ] {
+        assert!(text.contains(words), "{words:?}: {text}");
+    }
+    // The first block is in view (the end of the panel is as far as it scrolls, so it may not be at the top).
+    let thread = page.bounds("panel-thread").expect("the first block");
+    let scroll = page.bounds("panel-scroll").expect("the box that scrolls");
+    assert!(
+        thread.y >= scroll.y && thread.y + thread.h <= scroll.y + scroll.h + 1.0,
+        "the block is at {} to {} of a box from {} to {}",
+        thread.y,
+        thread.y + thread.h,
+        scroll.y,
+        scroll.y + scroll.h
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_card_of_keys_writes_each_key_once_and_has_the_diff_and_the_inbox() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    page.press("?").expect("?");
+    page.wait_for(WITHIN, |page| page.says("Mark as read"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    let text = said(&page);
+    for words in [
+        // The groups the table has that the card left out.
+        "Previous file",
+        "Next file",
+        "Mark as read",
+        // The copies, with the one that has no key.
+        "Copy the reference",
+        "Copy the branch name",
+        "Copy the checkout command",
+        "Copy the link",
+        // A key said once: the four that are command and enter are one line (its words wrap).
+        "Send the review, start the agent",
+        "Ask GitHub again",
+    ] {
+        assert!(text.contains(words), "{words:?}: {text}");
+    }
+    assert_eq!(text.matches("Ask GitHub again").count(), 1, "{text}");
+    assert_eq!(text.matches("Send the review").count(), 1, "{text}");
+    // The caps of a key are once on the screen: the line of keys under the card says nothing.
+    assert_eq!(text.matches("refresh").count(), 0, "{text}");
+    assert_eq!(text.matches("|R|").count(), 1, "{text}");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn what_the_pointer_does_on_the_panel_the_keyboard_does_as_well() {
+    let (_gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    // E unfolds the lines of the failed check, and goes on from it.
+    page.press("e").expect("e");
+    page.wait_for(WITHIN, |page| page.says("left: Some(60)"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.press("e").expect("e again");
+    page.wait_for(WITHIN, |page| !page.says("left: Some(60)"))
+        .expect("the lines are folded after the last check");
+    // D opens the diff from the first file.
+    page.press("d").expect("d");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+    })
+    .unwrap_or_else(|why| panic!("the diff is in the editor: {why:?}; {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_palette_is_there_on_the_screen_of_the_missing_sign_in_and_does_what_its_button_does() {
+    let gh = Canned::new(Mode::SignedOut);
+    let panes = Panes::new();
+    let session = session_over(&gh, true, &panes);
+    let mut page = open(&session, WIDE, None, "Sign in to GitHub").expect("the page opens");
+    page.press("cmd+k").expect("the palette");
+    page.wait_for(WITHIN, |page| page.says("Do it"))
+        .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    // (No list to filter here.)
+    assert!(!page.says("Filter the list"), "{}", said(&page));
+    page.type_text("Sign in").expect("the words");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |_| {
+        !panes
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    })
+    .unwrap_or_else(|why| panic!("a pane is made: {why:?}: {}", said(&page)));
 }
 
 #[test]
@@ -1183,7 +1298,12 @@ fn lines_selected_in_a_diff_are_copied_as_code_with_no_marks_or_numbers() {
 fn a_file_github_does_not_diff_says_so_and_the_buttons_that_have_nowhere_to_go_are_dim() {
     let (_gh, _session, mut page) = open_lists(WIDE);
     page.press("j").expect("j");
-    open_diff(&mut page, "#96", "Conflicts with main must be resolved", 3);
+    open_diff(
+        &mut page,
+        "#96",
+        "This branch has conflicts that must be resolved",
+        3,
+    );
     page.wait_for(WITHIN, |page| {
         page.says("This diff is too large to show here")
     })

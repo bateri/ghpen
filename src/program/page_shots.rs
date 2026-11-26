@@ -92,6 +92,11 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "pull-panel.png");
     save(&page, &fonts, Palette::Light, "light-pull-panel.png");
+    // C goes to the conversations on the code that are not resolved.
+    page.click("check:1")?;
+    page.press("c")?;
+    page.advance(0.8)?;
+    save(&page, &fonts, Palette::Dark, "conversation.png");
     let mut page = lists(MID, &fonts)?;
     opened(&mut page, "Blocked: 1 check failing")?;
     save(&page, &fonts, Palette::Dark, "mid-pr.png");
@@ -113,7 +118,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Light, "light-diff.png");
     let mut page = lists(BIG, &fonts)?;
     page.press("j")?;
-    opened(&mut page, "Conflicts with main must be resolved")?;
+    opened(&mut page, "This branch has conflicts that must be resolved")?;
     page.click("file:3")?;
     page.wait_for(crate::page_tests::WITHIN, |page| {
         page.says("This diff is too large to show here")
@@ -154,6 +159,12 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     })?;
     page.advance(0.4)?;
     save(&page, &fonts, Palette::Dark, "more-card.png");
+    // The card of keys: each key once, the diff and the inbox among them.
+    page.press("escape")?;
+    page.press("?")?;
+    page.wait_for(crate::page_tests::WITHIN, |page| page.says("Mark as read"))?;
+    page.advance(0.4)?;
+    save(&page, &fonts, Palette::Dark, "keys.png");
 
     // The Inbox, a pull request of it beside the list.
     let mut page = lists(BIG, &fonts)?;
@@ -234,7 +245,7 @@ fn the_pictures_of_the_docs() -> Result<(), Error> {
     save(&page, &fonts, Palette::Dark, "work-task.png");
     let mut page = lists(BIG, &fonts)?;
     page.press("j")?;
-    opened(&mut page, "Conflicts with main must be resolved")?;
+    opened(&mut page, "This branch has conflicts that must be resolved")?;
     page.press("w")?;
     page.wait_for(crate::page_tests::WITHIN, |page| page.says("Start Claude"))?;
     page.advance(0.5)?;

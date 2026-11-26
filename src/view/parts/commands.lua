@@ -20,8 +20,11 @@ local TABLE = {
 	{ id = "log_link", title = "Open the log on GitHub", group = "Pull request", keys = { "shift+l" }, when = "logged" },
 	{ id = "diff_previous", title = "Previous file", group = "Diff", keys = { "p" }, when = "diffing" },
 	{ id = "diff_next", title = "Next file", group = "Diff", keys = { "n" }, when = "diffing" },
-	{ id = "diff_close", title = "Back to the pull request", group = "Diff", keys = { "escape" }, when = "diffing" },
-	{ id = "conversation", title = "Go to the conversation", group = "Pull request", keys = { "c" }, when = "detailed" },
+	-- (Esc is one line of the card, Go back.)
+	{ id = "diff_close", title = "Back to the pull request", group = "Diff", keys = { "escape" }, when = "diffing", card = false },
+	{ id = "conversation", title = "Go to the unresolved conversations", group = "Pull request", keys = { "c" }, when = "detailed" },
+	{ id = "diff_open", title = "Show the diff, from the first file", group = "Pull request", keys = { "d" }, when = "filed" },
+	{ id = "check_lines", title = "Show the lines of a failed check, one after the other", group = "Pull request", keys = { "e" }, when = "failing" },
 	{ id = "review", title = "Review the pull request", group = "Pull request", keys = { "v" }, when = "reviewable" },
 	{ id = "review_send", title = "Send the review", group = "Pull request", keys = { "mod+enter" }, when = "reviewing" },
 	{ id = "work", title = "Work on it with an agent", group = "Pull request", keys = { "w" }, when = "workable" },
@@ -45,7 +48,9 @@ local TABLE = {
 	{ id = "copy_login", title = "Copy gh auth login", group = "Everywhere", keys = { "mod+shift+c" }, when = "signed_out" },
 	{ id = "palette", title = "Find a command", group = "Everywhere", keys = { "mod+k" }, when = "chord" },
 	{ id = "help", title = "Show the keys", group = "Everywhere", keys = { "?" }, when = "helpable" },
-	{ id = "back", title = "Go back", group = "Everywhere", keys = { "escape" }, native = true },
+	{ id = "open_cli", title = "Open cli.github.com", group = "Everywhere", keys = {}, when = "no_gh" },
+	{ id = "sign_in", title = "Sign in, in a new pane", group = "Everywhere", keys = {}, when = "signed_out" },
+	{ id = "back", title = "Go back, close or cancel", group = "Everywhere", keys = { "escape" }, native = true },
 }
 
 -- The conditions, by name; page.lua gives them: what the page shows, never where the keyboard is
@@ -159,7 +164,8 @@ function commands.items()
 				key = command.id,
 				title = command.title,
 				hint = command.group,
-				keys = command.keys,
+				-- (A command with no key has none: the palette takes keys as a list that is not empty.)
+				keys = #command.keys > 0 and command.keys or nil,
 			}
 		end
 	end

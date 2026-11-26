@@ -8,7 +8,7 @@ use super::{Client, Problem, validate};
 use crate::model::detail::{
     BODY_MOST, CHECKS_MOST, COMMENT_MOST, CheckRow, ChecksDetail, DiscussionDetail, ENTRIES_MOST,
     Entry, FILES_MOST, FileRow, IssueDetail, LabelRow, MergeFacts, Person, PullDetail, Related,
-    ReviewDetail, cut, merge_line,
+    ReviewDetail, ThreadRow, cut, merge_line,
 };
 use crate::work::handoff::Thread;
 
@@ -18,7 +18,8 @@ mergeable mergeStateStatus reviewDecision headRefName baseRefName additions dele
 authorAssociation author { login } \
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } } \
 latestReviews(first: 20) { nodes { state author { login } } } \
-reviewThreads(first: 100) { nodes { isResolved } } \
+reviewThreads(first: 100) { nodes { isResolved isOutdated path line \
+comments(first: 1) { totalCount nodes { author { login } createdAt body } } } } \
 statusCheckRollup { state contexts(first: 100) { nodes { __typename \
 ... on CheckRun { name status conclusion databaseId detailsUrl } \
 ... on StatusContext { context state description targetUrl } } } } \
@@ -296,6 +297,7 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
     let state = text(pull, "state");
     let checks = checks_of(pull);
     let review = review_of(pull);
+    let (threads, resolved) = threads_of(pull);
     let base = text(pull, "baseRefName").to_owned();
     let decision = Some(text(pull, "reviewDecision")).filter(|word| !word.is_empty());
     let (merge, tone) = merge_line(&MergeFacts {
@@ -351,7 +353,47 @@ pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
         body,
         body_cut,
         conversation: entries(comments, reviews),
+        threads,
+        resolved,
     })
+}
+
+/// The conversations on the code of the pull request: the ones not resolved, each by its first comment,
+/// and how many are resolved.
+fn threads_of(pull: &Value) -> (Vec<ThreadRow>, u64) {
+    let mut open = Vec::new();
+    let mut resolved = 0;
+    for thread in nodes(pull, "reviewThreads") {
+        match thread.get("isResolved").and_then(Value::as_bool) {
+            Some(true) => resolved += 1,
+            Some(false) => {
+                let first = nodes(thread, "comments").next();
+                let (body, cut) = cut(
+                    first.map_or("", |comment| text(comment, "body")),
+                    COMMENT_MOST,
+                );
+                let total = thread
+                    .get("comments")
+                    .and_then(|comments| comments.get("totalCount"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1);
+                open.push(ThreadRow {
+                    path: text(thread, "path").to_owned(),
+                    line: thread.get("line").and_then(Value::as_u64),
+                    outdated: thread.get("isOutdated").and_then(Value::as_bool) == Some(true),
+                    author: first.map(login).unwrap_or_default(),
+                    at: first
+                        .map_or("", |comment| text(comment, "createdAt"))
+                        .to_owned(),
+                    body,
+                    cut,
+                    replies: total.saturating_sub(1),
+                });
+            }
+            None => {}
+        }
+    }
+    (open, resolved)
 }
 
 /// The issue, read from `data` (the answer of `IssueDetail`).

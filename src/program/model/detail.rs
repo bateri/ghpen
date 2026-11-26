@@ -70,6 +70,25 @@ pub struct ReviewDetail {
     pub unresolved: usize,
 }
 
+/// A conversation on the code that is not resolved: where it is, who began it and what they said first,
+/// and how many answered.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ThreadRow {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    /// The code it is on has changed since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
+    pub author: String,
+    /// When the first comment was made (GitHub's time).
+    pub at: String,
+    pub body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    pub replies: u64,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileRow {
@@ -144,6 +163,10 @@ pub struct PullDetail {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub body_cut: bool,
     pub conversation: Vec<Entry>,
+    /// The conversations on the code that are not resolved, each by its first comment.
+    pub threads: Vec<ThreadRow>,
+    /// How many conversations on the code are resolved.
+    pub resolved: u64,
 }
 
 /// An issue or a pull request that is of the issue open: a sub-issue, or a pull request that closes it.
@@ -257,8 +280,9 @@ pub fn merge_line(facts: &MergeFacts<'_>) -> (String, Tone) {
         return ("This is a draft".to_owned(), Tone::Dim);
     }
     if conflicting {
+        // (GitHub's own words for it.)
         return (
-            format!("Conflicts with {base} must be resolved"),
+            "This branch has conflicts that must be resolved".to_owned(),
             Tone::Warn,
         );
     }
@@ -372,7 +396,7 @@ mod tests {
     #[test]
     fn a_conflict_is_said_first_and_an_unknown_merge_is_not_a_conflict() {
         let (words, tone) = line(true, false, &checks(1, 0), None);
-        assert_eq!(words, "Conflicts with main must be resolved");
+        assert_eq!(words, "This branch has conflicts that must be resolved");
         assert_eq!(tone, Tone::Warn);
         let (words, tone) = line(false, true, &checks(0, 0), None);
         assert_eq!(words, "Checking whether it can merge");
