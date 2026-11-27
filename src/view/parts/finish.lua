@@ -303,6 +303,9 @@ function finish.overlay(root, info, detail)
 				label = "Close",
 				search = false,
 				rows = 2,
+				-- Up, as a menu at the bottom of the screen opens: the button is at the foot of the panel, and
+				-- below it the card would lie over the line of keys.
+				side = "above",
 				align = "end",
 			}))
 		end
