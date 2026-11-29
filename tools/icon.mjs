@@ -46,8 +46,12 @@ const LINES = [
   ],
 ];
 
-/** The part of that box an icon shows: the mark (1.5 to 10.5) with a little around it. */
-const FRAME = { x: 0.9, y: 0.9, side: 10.2 };
+/**
+ * The part of that box an icon shows: all of it, the mark (x 1.5–10.5, y 0.5–11.5: the rings of the
+ * commits reach above and below the rest) and its margin. A terminal draws the picture in the square
+ * its own marks take, so the mark is as large beside them as it is in its box.
+ */
+const FRAME = { x: 0, y: 0, side: 12 };
 
 /** One colour for each ground, as an icon's `theme` says: the ground the icon is made to stand on. */
 const COLOURS = {
