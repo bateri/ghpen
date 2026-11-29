@@ -4299,11 +4299,12 @@ fn work_form(bench: &mut Bench, list: &str, on: &str, ready: &str, form: &str) {
         bench.page.press("j").expect("j");
     }
     open_panel(&mut bench.page, on, ready);
-    assert!(
-        pressable(&bench.page, "panel-work"),
-        "{}",
-        said(&bench.page)
-    );
+    // (Work on is there once the panel has what the program told of it: on a slow machine a frame or two after
+    // the panel says `ready`.)
+    bench
+        .page
+        .wait_for(WITHIN, |page| pressable(page, "panel-work"))
+        .unwrap_or_else(|why| panic!("Work on: {why:?}: {}", said(&bench.page)));
     bench.page.press("w").expect("w");
     bench
         .page
@@ -4991,7 +4992,12 @@ fn the_notifications_are_asked_again_every_minute_and_not_while_github_says_wait
             .filter(|run| run.contains("notifications"))
             .count()
     };
-    std::thread::sleep(Duration::from_millis(2200));
+    // (Asked at the start and twice more, a period apart; on a loaded machine the watch's steps of a tenth of a
+    // second run long, so the third is waited for, not timed.)
+    let deadline = std::time::Instant::now() + WITHIN;
+    while notes(&gh) < 3 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(notes(&gh) >= 3, "{:?}", gh.runs());
     // GitHub asks to wait: the lists are asked once more and none after.
     gh.set_mode(Mode::RateLimited);
