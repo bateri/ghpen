@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-29
+
 ### Added
 
 - **Your pull requests in a pane.** My pull requests in groups by what each needs: Needs you (a failing
