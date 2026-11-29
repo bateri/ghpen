@@ -14,20 +14,20 @@ path = "src/program/main.rs"
 [dependencies]
 # The program's side of pencere, at one commit: every pencere crate here is at this one `rev`,
 # which Cargo.lock holds and `make pencere`, `make fake-host` and `make dev` build the terminal from.
-pencere = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0" }
+pencere = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The client's own screen where the terminal hosts no view: the page drawn as pictures in the terminal it
 # is started in, where that speaks the Kitty graphics protocol (the `terminal` feature), with the
 # interpreter compiled by the build.
-pencere-tui = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0", optional = true, default-features = false, features = ["precompile"] }
+pencere-tui = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28", optional = true, default-features = false, features = ["precompile"] }
 
 [features]
 default = ["terminal"]
 terminal = ["dep:pencere-tui"]
 
 [build-dependencies]
-pencere = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0" }
+pencere = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28" }
 
 [dev-dependencies]
 # Each test has a directory of its own as its home.
@@ -35,12 +35,12 @@ tempfile = "3"
 # The page (src/view/) run as a terminal runs it, with no screen: the kit's interpreter and editors,
 # a clock the test moves, and the program's own handlers in this process (`program`); and pictures
 # of it for the eye, in the fonts of the machine (`shot`, `make shots`).
-pencere-drive = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0", features = ["program", "shot"] }
+pencere-drive = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28", features = ["program", "shot"] }
 # The names of the page's elements (`Id`).
-pencere-view = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0" }
+pencere-view = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28" }
 # The files of a page's bundle (`Assets`): a test's own script beside the page; and what a page's
 # calls are held to (`ModuleLimits`).
-pencere-sandbox = { git = "https://github.com/bateri/pencere", rev = "33f70780e35919dc5a7418a26a3a4c39ff12c9c0" }
+pencere-sandbox = { git = "https://github.com/bateri/pencere", rev = "49e428a460de4e1f2219f01047ab97f639622f28" }
 
 # The page tests compile the kit's interpreter to machine code, with wasmtime's code generator, as
 # each page opens; built without optimization (a debug build) that takes some 13 seconds a page,

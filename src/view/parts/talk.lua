@@ -268,21 +268,29 @@ local function comment_head(comment, framed, thread)
 	return row
 end
 
+-- The frame of a box under a line, `quiet` where the keyboard is not in it and the accent, twice as thick, where
+-- it is. Where the kit has borders take room (and has the ring of `outline`), the border stays 1 point and the
+-- accent's ring of 2 lies inside it: a border that grows would move what the box holds.
+local function frame(box, framed, quiet)
+	if kit.has("element.outline") then
+		box:border(1, framed and "accent" or quiet)
+		if framed then
+			box:outline(2, "accent", -2)
+		end
+		return box
+	end
+	return box:border(framed and 2 or 1, framed and "accent" or quiet)
+end
+
 -- The box of a conversation: what was said (yours that wait in your review marked Pending), then
 -- Reply and Resolve conversation.
 local function box_of(thread, framed, ctx)
 	local t = u.theme
-	local box = b.div()
-		:col()
-		:no_shrink()
-		:max_w(WIDE)
-		:px(12)
-		:pt(10)
-		:pb(12)
-		:rounded(8)
-		:bg(b.alpha("foreground", 0.05))
-		:border(framed and 2 or 1, framed and "accent" or b.alpha("foreground", 0.2))
-		:label("Conversation on " .. thread.path .. ", line " .. thread.line)
+	local box = frame(
+		b.div():col():no_shrink():max_w(WIDE):px(12):pt(10):pb(12):rounded(8):bg(b.alpha("foreground", 0.05)),
+		framed,
+		b.alpha("foreground", 0.2)
+	):label("Conversation on " .. thread.path .. ", line " .. thread.line)
 	if thread.startLine ~= nil and thread.startLine < thread.line then
 		box:child(
 			b.text(string.format("Lines %d to %d", thread.startLine, thread.line)):text_size(SIZE.tiny):color("dim"):mb(6)
@@ -349,8 +357,8 @@ local function line_of(thread, framed)
 		:pr(6)
 		:rounded(8)
 		:bg(b.alpha("foreground", 0.04))
-		:border(framed and 2 or 1, framed and "accent" or b.alpha("foreground", 0.13))
-		:label("A resolved conversation on " .. thread.path .. ", line " .. thread.line)
+	frame(row, framed, b.alpha("foreground", 0.13))
+	row:label("A resolved conversation on " .. thread.path .. ", line " .. thread.line)
 	row:child(b.text("Resolved"):text_size(SIZE.small):color("dim"):no_shrink())
 	if first ~= nil then
 		row:child(b.text(first.author):text_size(SIZE.small):weight(700):no_shrink())

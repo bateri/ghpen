@@ -820,7 +820,8 @@ end
 -- only (what is across is each side's own). A place a side was sent to is its echo and tells nothing; any
 -- other is the person's, and leads.
 function diff.scrolled(event)
-	if not (D.mounted[LEFT] and D.mounted[RIGHT]) then
+	if not (D.mounted[LEFT] and D.mounted[RIGHT]) or kit.has("element.scroll_link") then
+		-- (Where the kit scrolls the two together, there is nothing to follow.)
 		return nil
 	end
 	for _, box in event.boxes or {} do
@@ -1430,10 +1431,29 @@ local function side_items(split, which, zones)
 	return items
 end
 
+-- Whether the editor makes a gap as tall as its own rows (`rows = n`), so that a gap is told in rows and not in
+-- points measured from the page.
+local function zone_rows()
+	return kit.has("editor.zone_rows")
+end
+
 -- The element of an item, `width` points wide for what is hatched.
 local function item_element(item, indent, width)
 	if item.kind == "zone" then
 		return talk.element(item.zone, indent)
+	end
+	if item.kind == "gap" and zone_rows() then
+		-- (The editor makes it as tall as its rows: the hatch is drawn for rows a half taller than they are now,
+		-- and cut at the gap's edge.)
+		local extent = b.layout.scroll_extent ~= nil and b.layout.scroll_extent(RIGHT) or nil
+		local row = (extent ~= nil and extent.row) or D.row or 21
+		return b.div()
+			:id(item.name .. "/e")
+			:zone(item.name)
+			:size_full()
+			:clip()
+			:bg(gap_ground())
+			:child(hatch(width, math.ceil(item.rows * row * 1.5)):absolute():inset(0, nil, nil, 0))
 	end
 	local zone = b.div():id(item.name .. "/e"):zone(item.name):h(item_height(item)):bg(gap_ground())
 	if item.kind == "gap" then
@@ -1448,7 +1468,11 @@ local function zone_decorations(one)
 	for _, item in D.items[one.which] do
 		local at = item.anchor ~= nil and one.built.starts[item.anchor] or nil
 		if at ~= nil then
-			out[#out + 1] = { from = at, to = at, zone = item.name, height = item_height(item) }
+			if item.kind == "gap" and zone_rows() then
+				out[#out + 1] = { from = at, to = at, zone = item.name, rows = item.rows }
+			else
+				out[#out + 1] = { from = at, to = at, zone = item.name, height = item_height(item) }
+			end
 		end
 	end
 	return out
@@ -1504,6 +1528,10 @@ local function body(open, file, entry)
 		for place, one in items do
 			D.mounted[one.name] = true
 			local editor = b.editor(one.name, editor_options()):w(0):grow(1):min_w(0):min_h(0):family("terminal"):bg("background")
+			if kit.has("element.scroll_link") then
+				-- (Down and up together, at the same frame; across, each its own.)
+				editor:scroll_link("diff", "y")
+			end
 			if one.which == "right" then
 				editor:focused(true)
 			end
@@ -1560,9 +1588,9 @@ function diff.settle()
 	end
 	local two = #items == 2
 	local moved = false
-	if two then
+	if two and not zone_rows() then
 		-- (The gaps are as many rows as they are, and a row is as tall as the editor says: they are told again
-		-- when that is another.)
+		-- when that is another. An editor that makes a gap of rows itself needs none of it.)
 		local row = measured_row(RIGHT)
 		if row ~= nil and (D.row == nil or math.abs(D.row - row) >= 0.01) then
 			D.row = row
