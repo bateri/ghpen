@@ -227,6 +227,10 @@ pub(crate) struct Canned {
     resolved: Mutex<std::collections::HashMap<String, bool>>,
     /// The pull requests and issues (by number) that GitHub has not any more: their reads say so.
     gone: Mutex<Vec<u64>>,
+    /// The writes are not answered while this is set: they are on their way.
+    writes_held: std::sync::atomic::AtomicBool,
+    /// GitHub does not answer the read of a pull request, an issue or a discussion in time.
+    unreachable: std::sync::atomic::AtomicBool,
 }
 
 impl Canned {
@@ -248,6 +252,8 @@ impl Canned {
             desk: Mutex::new(None),
             resolved: Mutex::new(std::collections::HashMap::new()),
             gone: Mutex::new(Vec::new()),
+            writes_held: std::sync::atomic::AtomicBool::new(false),
+            unreachable: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -591,6 +597,20 @@ impl Canned {
         *self.done.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
 
+    /// The writes are not answered from now until `hold_writes(false)`: each is asked of `gh` (`times` counts it)
+    /// and waits.
+    pub(crate) fn hold_writes(&self, held: bool) {
+        self.writes_held
+            .store(held, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now until `reach(true)` GitHub does not answer the read of a pull request, an issue or a
+    /// discussion in time (the lists are answered).
+    pub(crate) fn reach(&self, reaching: bool) {
+        self.unreachable
+            .store(!reaching, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// My pull requests are not answered from now until `hold(false)`.
     pub(crate) fn hold(&self, held: bool) {
         self.held.store(held, std::sync::atomic::Ordering::SeqCst);
@@ -788,6 +808,9 @@ impl Gh for Canned {
                 | "StartReview" | "AddThread" | "AddReply" | "DeletePending" | "SubmitReview"
                 | "DiscardReview" | "ResolveThread" | "UnresolveThread" | "MarkViewed"
                 | "UnmarkViewed" => {
+                    while self.writes_held.load(std::sync::atomic::Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
                     let writes = *self.writes.lock().unwrap_or_else(PoisonError::into_inner);
                     let writes = match (writes, operation.as_str()) {
                         (Writes::ClosingRefused, "CloseIssue") => Writes::Refused,
@@ -960,6 +983,9 @@ impl Gh for Canned {
                         "DiscussionDetail" => ("discussions", ""),
                         _ => ("issues", ".links"),
                     };
+                    if self.unreachable.load(std::sync::atomic::Ordering::SeqCst) {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "slow"));
+                    }
                     if operation == "IssueDetail"
                         && let Some(text) = self.made_detail(call)
                     {
@@ -975,13 +1001,25 @@ impl Gh for Canned {
                             .unwrap_or_else(PoisonError::into_inner)
                             .contains(&number)
                     });
+                    // (The repository is there and the item is not: that is what GitHub says of one it has not any
+                    // more, as against a repository the person cannot see.)
+                    let missing = match operation.as_str() {
+                        "PullDetail" => {
+                            r#"{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest"}]}"#
+                        }
+                        "IssueDetail" => {
+                            r#"{"data":{"repository":{"issue":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an Issue"}]}"#
+                        }
+                        "DiscussionDetail" => {
+                            r#"{"data":{"repository":{"discussion":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Discussion"}]}"#
+                        }
+                        _ => {
+                            r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}"#
+                        }
+                    };
                     return match Self::item(call, folder, ending).filter(|_| !lost) {
                         Some(text) => ran(true, &self.with_desk(self.now(&text)), ""),
-                        None => ran(
-                            true,
-                            r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an item"}]}"#,
-                            "",
-                        ),
+                        None => ran(true, missing, ""),
                     };
                 }
                 other => {
@@ -5750,14 +5788,92 @@ fn a_comment_that_was_sent_does_not_come_back_when_the_page_starts_again_at_once
     })
     .unwrap_or_else(|why| panic!("the field is empty: {why:?}: {}", said(&page)));
     // The terminal starts the page again before the words could stand still: what GitHub has is not back.
-    let page = start_anew(page, "Waiting for");
+    let mut page = start_anew(page, "Waiting for");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there again: {why:?}: {}", said(&page)));
+    assert_eq!(page.editor_text(&editor).as_deref(), Some(""));
     assert!(!page.says("Why j? Looks right"), "{}", said(&page));
-    assert_ne!(
-        page.editor_text("compose-comment:acme/api#235-0")
-            .as_deref(),
-        Some("Why j? Looks right")
-    );
     assert_eq!(gh.times("AddComment"), 1);
+}
+
+/// A comment of the person's, written and left, is on its way to GitHub (its answer is held) and the terminal starts
+/// the page again.
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_that_is_on_its_way_does_not_come_back_when_the_page_starts_again() {
+    let (gh, _session, mut page) = open_235();
+    let editor = compose_editor("comment:acme/api#235");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there: {why:?}: {}", said(&page)));
+    page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the field: {why:?}: {}", said(&page)));
+    page.type_text("Why j? Looks right").expect("the words");
+    // The words are left once they have stood still.
+    page.advance(1.0).expect("the words stand still");
+    page.wait_for(WITHIN, |page| pressable(page, "comment-send"))
+        .unwrap_or_else(|why| panic!("Comment can be pressed: {why:?}: {}", said(&page)));
+    gh.hold_writes(true);
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddComment") == 1)
+        .unwrap_or_else(|why| panic!("it is on its way: {why:?}: {}", said(&page)));
+    // The page is started again while GitHub may be taking it: if the words came back, they would be sent twice.
+    let mut page = start_anew(page, "Waiting for");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there again: {why:?}: {}", said(&page)));
+    assert_eq!(page.editor_text(&editor).as_deref(), Some(""));
+    gh.hold_writes(false);
+    assert_eq!(gh.times("AddComment"), 1);
+}
+
+/// The page on the diff of #231, with a comment begun under the line of `Plan::of(key)` that says `words`.
+fn begin_line_comment(page: &mut Page, words: &str) {
+    cursor_on(page, "#231");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(page)));
+    page.click("file:1").expect("a file");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff and its conversations: {why:?}; {}", said(page)));
+    page.advance(0.5).expect("the zones settle");
+    caret_on(page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(page)));
+    page.type_text(words).expect("the words");
+    // (The words are left once they have stood still.)
+    page.advance(1.0).expect("the words stand still");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_under_a_line_that_is_on_its_way_does_not_come_back_when_the_page_starts_again() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    begin_line_comment(&mut page, "Half a thought");
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    gh.hold_writes(true);
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddThread") == 1)
+        .unwrap_or_else(|why| panic!("it is on its way: {why:?}; {}", said(&page)));
+    let mut page = start_anew(page, "Previous file");
+    // (The diff is open again, under the line it was on, and the field is as it was left: it has no words.)
+    page.wait_for(WITHIN, |page| {
+        page.says("Comment on line 38")
+            && page
+                .outline()
+                .fields
+                .iter()
+                .any(|field| field.label.as_deref() == Some("Comment"))
+    })
+    .unwrap_or_else(|why| panic!("the field again: {why:?}; {}", said(&page)));
+    assert_eq!(page.field(&talk_field(slot)).unwrap_or_default(), "");
+    assert!(!page.says("Half a thought"), "{}", said(&page));
+    gh.hold_writes(false);
+    assert_eq!(gh.times("AddThread"), 1);
 }
 
 #[test]
@@ -5780,6 +5896,30 @@ fn a_pull_request_that_is_not_there_any_more_leaves_the_list_as_it_is_and_says_n
     // What it left is what is there now: the list, and the next time too.
     let page = start_anew(page, "Needs you");
     assert!(!page.says("DESCRIPTION"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pull_request_that_cannot_be_asked_for_is_not_forgotten_when_the_page_starts_again() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    page.advance(0.3).expect("a moment");
+    // The page starts again while GitHub does not answer: it is not that the pull request is not there, and is
+    // shown as it is for anything that is opened (with a way to ask again), not as a list that says nothing.
+    gh.reach(false);
+    let page = start_anew(page, "GitHub did not answer");
+    assert!(pressable(&page, "panel-retry"), "{}", said(&page));
+    // And again, with nothing done: the place was not given up the first time.
+    let mut page = start_anew(page, "GitHub did not answer");
+    assert!(pressable(&page, "panel-retry"), "{}", said(&page));
+    // GitHub answers: asking again shows it.
+    gh.reach(true);
+    page.click("panel-retry").expect("Try again");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    // The next time it is the pull request too.
+    let page = start_anew(page, "Blocked: 1 check failing");
+    assert!(page.says("DESCRIPTION"), "{}", said(&page));
 }
 
 #[test]
@@ -5841,7 +5981,9 @@ fn a_page_shown_again_after_it_failed_has_the_words_and_not_the_places_and_neith
     );
     assert_eq!(filter_words(&page).unwrap_or_default(), "");
     assert!(page.says("#233"), "{}", said(&page));
-    // The words of both places are where they were written.
+    // The words of the panel are where they were written. The comment that was begun under a line is not a field
+    // that comes back (it is a place), and its words are with the comment on the pull request, where a person
+    // sees them.
     cursor_on(&mut page, "#231");
     page.press("enter").expect("enter");
     page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
@@ -5849,7 +5991,7 @@ fn a_page_shown_again_after_it_failed_has_the_words_and_not_the_places_and_neith
     page.wait_for(WITHIN, |page| {
         page.editor_text("compose-comment:acme/api#231-0")
             .as_deref()
-            == Some("A thought for the panel")
+            == Some("A thought for the panel\n\nHalf a thought")
     })
     .unwrap_or_else(|why| panic!("the words of the panel: {why:?}: {}", said(&page)));
     page.click("file:1").expect("a file");
@@ -5862,13 +6004,17 @@ fn a_page_shown_again_after_it_failed_has_the_words_and_not_the_places_and_neith
     page.advance(0.5).expect("the zones settle");
     caret_on(&mut page, "let plan = Plan::of(key);");
     page.press("enter").expect("enter");
-    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
-        .unwrap_or_else(|why| panic!("the field again: {why:?}; {}", said(&page)));
-    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
     page.wait_for(WITHIN, |page| {
-        page.field(&talk_field(slot)) == Some("Half a thought")
+        page.says("Comment on line 38")
+            && page
+                .outline()
+                .fields
+                .iter()
+                .any(|field| field.label.as_deref() == Some("Comment"))
     })
-    .unwrap_or_else(|why| panic!("the words of the field: {why:?}: {}", said(&page)));
+    .unwrap_or_else(|why| panic!("the field again: {why:?}; {}", said(&page)));
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    assert_eq!(page.field(&talk_field(slot)).unwrap_or_default(), "");
 }
 
 /// A stand-in program that holds the page's `pencere.kept` until the test lets it go, and is a `Calls` in
@@ -5903,6 +6049,185 @@ impl Holding {
             self.calls.heard(&message);
         }
     }
+}
+
+/// The program, and what a page that ran on it before left: the first `pencere.kept` of the page is answered
+/// with `seed`, whatever a page could have left (a package that is made wrong, or too big, or old), and what the
+/// page leaves is heard (`keeps`, each `pencere.keep` as it was said).
+struct Seeded {
+    inner: InProcess,
+    seed: serde_json::Value,
+    asked: Vec<u64>,
+    keeps: Vec<String>,
+}
+
+impl Peer for Seeded {
+    fn opened(&mut self) {
+        self.inner.opened();
+    }
+    fn heard(&mut self, message: &str) {
+        if let Ok(heard) = serde_json::from_str::<serde_json::Value>(message) {
+            match heard["call"]["method"].as_str() {
+                Some("pencere.kept") => self.asked.extend(heard["call"]["id"].as_u64()),
+                Some("pencere.keep") => self.keeps.push(message.to_owned()),
+                _ => {}
+            }
+        }
+        self.inner.heard(message);
+    }
+    fn said(&mut self) -> Vec<String> {
+        self.inner
+            .said()
+            .into_iter()
+            .map(|said| {
+                let Ok(mut answer) = serde_json::from_str::<serde_json::Value>(&said) else {
+                    return said;
+                };
+                let id = answer["response"]["id"].as_u64();
+                if id.is_some_and(|id| self.asked.contains(&id))
+                    && answer["response"]["result"].get("value").is_some()
+                {
+                    answer["response"]["result"]["value"] = self.seed.clone();
+                    return answer.to_string();
+                }
+                said
+            })
+            .collect()
+    }
+    fn busy(&mut self) -> bool {
+        self.inner.busy()
+    }
+    fn wait(&mut self, within: Duration) {
+        self.inner.wait(within);
+    }
+    fn closed(&mut self) -> Option<String> {
+        self.inner.closed()
+    }
+}
+
+/// The page over the fixtures until it says `ready`, as it is when what a page left before is `seed`.
+fn open_seeded(seed: serde_json::Value, ready: &str) -> (Arc<Canned>, Headless<Seeded>) {
+    let gh = Canned::new(Mode::Fine);
+    let session = session_over(&gh, true, &Panes::new());
+    let program = Seeded {
+        inner: InProcess::new(options(&session, &Arc::new(Mutex::new(None)))),
+        seed,
+        asked: Vec::new(),
+        keeps: Vec::new(),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64());
+    let mut page = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(WIDE.0, WIDE.1)
+        .wall_clock(now, 0)
+        .limits(limits(None))
+        .peer(program)
+        .open()
+        .expect("the page opens");
+    page.wait_for(WITHIN, |page| page.says(ready))
+        .unwrap_or_else(|why| panic!("{ready:?}: {why:?}: {}", page.words().join("|")));
+    (gh, page)
+}
+
+/// The pull request #231 as a page leaves it open.
+fn left_231() -> serde_json::Value {
+    serde_json::json!({
+        "kind": "pull", "id": "r:acme/api#231", "repo": "acme/api", "number": 231,
+        "title": "Add per-key rate limits to the public API", "state": "open"
+    })
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_package_that_is_made_wrong_is_put_back_as_far_as_it_is_right_and_does_not_stop_the_page() {
+    // A line that is too big a number to be one (`%d` of it is an error), a cursor that is not a key, and a
+    // filter that is not words: the pull request and its diff are put back, and the rest is left out.
+    let (_gh, mut page) = open_seeded(
+        serde_json::json!({
+            "open": left_231(),
+            "diff": { "path": "src/api/limits.rs", "side": "right", "line": 1e300 },
+            "field": { "path": "src/api/limits.rs", "line": 1e300, "side": "right" },
+            "cursor": 5,
+            "filter": 7,
+            "folds": ["a", [1, 2], ["b", "yes"]],
+            "drafts": [7, ["", "words"], ["comment:acme/api#231", 7]],
+            "words": "no"
+        }),
+        "Previous file",
+    );
+    page.wait_for(WITHIN, |page| page.says("Previous file"))
+        .unwrap_or_else(|why| panic!("the diff: {why:?}: {}", page.words().join("|")));
+    assert!(!page.says("Comment on line"), "{}", page.words().join("|"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn words_under_a_line_that_the_file_has_not_are_put_with_the_comment_on_the_pull_request() {
+    // The comment was begun in a file that the pull request has not any more: the words are not left in a
+    // field nobody sees, they are with the comment on the pull request.
+    let (_gh, mut page) = open_seeded(
+        serde_json::json!({
+            "open": left_231(),
+            "diff": { "path": "src/gone.rs", "side": "right", "line": 38 },
+            "field": { "path": "src/gone.rs", "line": 38, "side": "right" },
+            "words": [["acme/api#231:src/gone.rs:right:38-38", "Half a thought"]]
+        }),
+        "Blocked: 1 check failing",
+    );
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#231-1")
+            .as_deref()
+            == Some("Half a thought")
+    })
+    .unwrap_or_else(|why| panic!("the words: {why:?}: {}", page.words().join("|")));
+    assert!(!page.says("Previous file"), "{}", page.words().join("|"));
+    assert!(!page.says("Comment on line"), "{}", page.words().join("|"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_draft_over_what_a_comment_takes_is_put_back_whole_for_the_person_to_cut() {
+    // The editor holds more than a comment takes and says so when it is sent: the words are not cut to fit
+    // (a cut comment can be sent, and is not what was written).
+    let words = "ab ".repeat(24000);
+    let (_gh, mut page) = open_seeded(
+        serde_json::json!({
+            "open": left_231(),
+            "drafts": [["comment:acme/api#231", words]],
+        }),
+        "Blocked: 1 check failing",
+    );
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#231-0")
+            .is_some_and(|held| held == words)
+    })
+    .unwrap_or_else(|why| panic!("the words: {why:?}: {}", page.words().join("|")));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn what_a_page_leaves_is_within_what_the_program_takes_and_words_are_left_whole_or_not_at_all() {
+    // More words than a package may hold are put back (each is within what a package is), and what the page
+    // leaves next is not over it: the words that would not fit are not left, none of them cut.
+    let big = "x".repeat(450_000);
+    let (_gh, page) = open_seeded(
+        serde_json::json!({
+            "drafts": [["comment:acme/api#1", big], ["comment:acme/api#2", big]],
+            "words": [["reply:THREAD", "y".repeat(60_000)]],
+        }),
+        "Needs you",
+    );
+    let keeps = &page.peer().keeps;
+    let last = keeps.last().expect("the page left a package");
+    assert!(last.len() <= 900_200, "{} bytes", last.len());
+    assert!(last.contains("comment:acme/api#1"), "the first draft stays");
+    assert!(
+        !last.contains("comment:acme/api#2"),
+        "the one that would not fit is not left"
+    );
+    assert!(last.contains("reply:THREAD"), "what fits after it is left");
+    assert!(!last.contains(&"x".repeat(450_001)));
 }
 
 /// Whether the page has asked to hear the topic `lists`, which it does only once it is the screen of the

@@ -287,6 +287,18 @@ fn files_of(pull: &Value) -> (Vec<FileRow>, u64) {
     (rows, total)
 }
 
+/// Why a pull request, an issue or a discussion is not in `repository` (what the answer holds under that
+/// name): it is `Gone` where GitHub showed the repository and not the item; where it did not show the
+/// repository it may be one the person cannot see now, and that is only a failure.
+fn missing(repository: &Value, what: &str) -> Problem {
+    let words = format!("GitHub has no such {what}");
+    if repository.is_object() {
+        Problem::Gone(words)
+    } else {
+        Problem::Failed(words)
+    }
+}
+
 /// The pull request, read from `data` (the answer of `PullDetail`) as the page is told it.
 ///
 /// # Errors
@@ -295,9 +307,7 @@ fn files_of(pull: &Value) -> (Vec<FileRow>, u64) {
 pub fn read_pull(data: &Value, repo: &str) -> Result<PullDetail, Problem> {
     let repository = data.get("repository").unwrap_or(&Value::Null);
     let Some(pull) = repository.get("pullRequest").filter(|pull| !pull.is_null()) else {
-        return Err(Problem::Failed(
-            "GitHub has no such pull request".to_owned(),
-        ));
+        return Err(missing(repository, "pull request"));
     };
     let number = pull
         .get("number")
@@ -578,12 +588,9 @@ fn threads_of(pull: &Value) -> (Vec<ThreadRow>, u64) {
 ///
 /// GitHub has no such issue, or told it in a form this pen does not read.
 pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
-    let Some(issue) = data
-        .get("repository")
-        .and_then(|repository| repository.get("issue"))
-        .filter(|issue| !issue.is_null())
-    else {
-        return Err(Problem::Failed("GitHub has no such issue".to_owned()));
+    let repository = data.get("repository").unwrap_or(&Value::Null);
+    let Some(issue) = repository.get("issue").filter(|issue| !issue.is_null()) else {
+        return Err(missing(repository, "issue"));
     };
     let number = issue
         .get("number")
@@ -657,12 +664,12 @@ pub fn read_issue(data: &Value, repo: &str) -> Result<IssueDetail, Problem> {
 ///
 /// GitHub has no such discussion, or told it in a form this pen does not read.
 pub fn read_discussion(data: &Value, repo: &str) -> Result<DiscussionDetail, Problem> {
-    let Some(discussion) = data
-        .get("repository")
-        .and_then(|repository| repository.get("discussion"))
+    let repository = data.get("repository").unwrap_or(&Value::Null);
+    let Some(discussion) = repository
+        .get("discussion")
         .filter(|discussion| !discussion.is_null())
     else {
-        return Err(Problem::Failed("GitHub has no such discussion".to_owned()));
+        return Err(missing(repository, "discussion"));
     };
     let number = discussion
         .get("number")
@@ -951,10 +958,29 @@ mod tests {
         let plain = read_pull(&pull(json!({ "statusCheckRollup": null, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN" })), "acme/api").unwrap();
         assert_eq!(plain.merge, "Ready to merge");
         assert!(plain.checks.rows.is_empty());
+        // The repository is shown and the pull request is not in it: it is gone. A repository that is not
+        // shown may be one the person cannot see now, and is a failure like any other.
         let gone = json!({ "repository": { "pullRequest": null } });
         assert!(matches!(
             read_pull(&gone, "acme/api"),
+            Err(Problem::Gone(_))
+        ));
+        let hidden = json!({ "repository": null });
+        assert!(matches!(
+            read_pull(&hidden, "acme/api"),
             Err(Problem::Failed(_))
+        ));
+        assert!(matches!(
+            read_issue(&json!({ "repository": { "issue": null } }), "acme/api"),
+            Err(Problem::Gone(_))
+        ));
+        assert!(matches!(
+            read_issue(&hidden, "acme/api"),
+            Err(Problem::Failed(_))
+        ));
+        assert!(matches!(
+            read_discussion(&json!({ "repository": { "discussion": null } }), "acme/api"),
+            Err(Problem::Gone(_))
         ));
     }
 

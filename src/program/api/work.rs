@@ -224,12 +224,12 @@ fn start(session: &Session, params: Hand) -> Result<StartedMessage, Failure> {
             session,
             &session
                 .pull(&params.repo, params.number)
-                .map_err(Failure::Unavailable)?,
+                .map_err(Failure::from)?,
         ),
         Kind::Issue => item_of_issue(
             &session
                 .issue(&params.repo, params.number)
-                .map_err(Failure::Unavailable)?,
+                .map_err(Failure::from)?,
         ),
     };
     // Whether the work is in the repository of the pen's folder: where it is not (or where that is not

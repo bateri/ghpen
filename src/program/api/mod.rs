@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::session::Session;
+use crate::session::{Session, Unread};
 
 /// What a call could not do.
 #[derive(Debug)]
@@ -31,6 +31,8 @@ enum Failure {
     Unavailable(String),
     /// A write whose answer was lost: GitHub may have it. The page does not send it again.
     Lost(String),
+    /// GitHub says the pull request, issue or discussion asked for is not there (any more).
+    Gone(String),
 }
 
 impl From<Failure> for ViewError {
@@ -39,6 +41,17 @@ impl From<Failure> for ViewError {
             Failure::BadParams(words) => Self::with_message("bad-params", words),
             Failure::Unavailable(words) => Self::with_message("unavailable", words),
             Failure::Lost(words) => Self::with_message("may-have-been-sent", words),
+            Failure::Gone(words) => Self::with_message("gone", words),
+        }
+    }
+}
+
+impl From<Unread> for Failure {
+    fn from(unread: Unread) -> Self {
+        if unread.gone {
+            Self::Gone(unread.words)
+        } else {
+            Self::Unavailable(unread.words)
         }
     }
 }

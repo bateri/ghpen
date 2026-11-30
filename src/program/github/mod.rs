@@ -39,6 +39,10 @@ pub enum Problem {
     RateLimited { until: Option<u64> },
     /// `gh` ran and GitHub did not tell it: the words.
     Failed(String),
+    /// GitHub answered, for a repository it showed, that the pull request, issue or discussion asked
+    /// for is not there (any more): the words. A repository it did not show is a `Failed` (it may be one
+    /// the person cannot see now), so is every question that could not be asked.
+    Gone(String),
 }
 
 impl Problem {
@@ -47,7 +51,7 @@ impl Problem {
     pub fn words(&self) -> String {
         match self {
             Self::Missing => "gh, GitHub's command, is not installed".to_owned(),
-            Self::SignedOut(why) | Self::Failed(why) => why.clone(),
+            Self::SignedOut(why) | Self::Failed(why) | Self::Gone(why) => why.clone(),
             Self::RateLimited { .. } => "GitHub asks to wait".to_owned(),
         }
     }

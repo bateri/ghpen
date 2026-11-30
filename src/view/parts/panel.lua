@@ -47,6 +47,8 @@ local P = {
 	want_at = 0,
 	updated = nil,
 	serial = 0,
+	-- What is done when what the page began anew with is read (`panel.restore`): `{ info, found, gone }`.
+	restoring = nil,
 }
 panel.state = P
 
@@ -109,10 +111,13 @@ function panel.openable(row)
 	return KINDS[row.kind] == "note" or row.number ~= nil
 end
 
--- `restoring`, where the page begins anew with what was open (`panel.restore`), is `{ found, gone }`: the answer
--- is told to `found`, and where the program says there is none (and nothing was shown before), it is not shown
--- as a failure but put away, and `gone` is told.
-local function ask(info, restoring)
+-- Where the page began anew with `info` open (`panel.restore`), what is read of it is told to `restoring.found`
+-- the first time it comes, however many times it is asked for (a retry, the lists coming anew). Where the
+-- program says it is not there (and nothing was shown before), that is not shown as a failure: it is put
+-- away and `restoring.gone` is told. Any other failure is shown as it is for anything opened, and the
+-- place stays.
+local function ask(info)
+	local restoring = P.restoring ~= nil and P.restoring.info == info and P.restoring or nil
 	local number = (P.asks[info.id] or 0) + 1
 	P.asks[info.id] = number
 	if info.kind == "note" then
@@ -140,13 +145,15 @@ local function ask(info, restoring)
 				info.url = result.url
 			end
 			if restoring ~= nil then
+				P.restoring = nil
 				return restoring.found(result) or true
 			end
 		else
 			held.error = err ~= nil and (err.message or err.code) or "GitHub did not answer"
 			if held.detail == nil then
 				held.status = "failed"
-				if restoring ~= nil then
+				if restoring ~= nil and err ~= nil and err.code == "gone" then
+					P.restoring = nil
 					P.kept[info.id] = nil
 					if P.open == info then
 						panel.close()
@@ -182,6 +189,7 @@ function panel.show(row)
 	}
 	P.moves = list.moves()
 	P.want = nil
+	P.restoring = nil
 	if changed then
 		kit.scroll_to(SCROLL, 0)
 		-- (The review or the form of Work on that was being written is of the one that was open: its words
@@ -214,12 +222,14 @@ function panel.restore(info, found, gone)
 	P.open = info
 	P.moves = list.moves()
 	P.want = nil
-	ask(info, { found = found, gone = gone })
+	P.restoring = { info = info, found = found, gone = gone }
+	ask(info)
 end
 
 function panel.close()
 	P.open = nil
 	P.want = nil
+	P.restoring = nil
 	-- (The review or the form that was being written is of what was open: its words are kept.)
 	if review.is_open() then
 		review.close()

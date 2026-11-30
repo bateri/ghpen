@@ -9,10 +9,13 @@ answers is `src/program/api/`; the page's own side is `src/view/parts/`.
 **Errors.** A call that cannot be done answers with an error: `bad-params` (the params are not what
 the call takes: a member it does not know, a value out of range; the words say which), `may-have-been-sent`
 (a write was made and its answer never came: GitHub may or may not have it; the page says so and the
-person looks, nothing is sent again), `not-found`
+person looks, nothing is sent again), `gone` (`pull`, `issue` and `discussion` only: GitHub showed the
+repository and says the pull request, issue or discussion is not in it; any other reason it cannot be read, a
+repository that is not shown, a failed or slow `gh`, no sign-in, is `unavailable`, and the page tells the two
+apart: one is not there, the other may be there), `not-found`
 (no such call), `internal` (the program failed) and `unavailable` (a pane cannot be made from here:
-ghpen is not in a pane of bateri, or `bateri` is not in the `PATH`; the words say which). The words of
-an error are for the person and never hold a login: ghpen holds none.
+ghpen is not in a pane of bateri, or `bateri` is not in the `PATH`; or what asked GitHub could not be read: the
+words say which). The words of an error are for the person and never hold a login: ghpen holds none.
 
 **GitHub.** Only `gh`, GitHub's own command, talks to GitHub, as the person is signed in to it. ghpen
 holds no key and never asks `gh` for one. The program runs `gh` with no shell, its arguments a list, and a
@@ -370,6 +373,36 @@ Keeps how the diff of a file is shown, for every pull request and the next `boot
 Keeps how wide the person left what stands beside the list, for the next `boot`. Params: `width`
 (1 to 4000, points). Result: `{}`. What is kept is in `$XDG_STATE_HOME/ghpen/prefs.json`
 (`~/.local/state/ghpen`), which holds these and nothing of GitHub's.
+
+## What the page leaves for itself
+
+A page that starts again (the terminal was updated, or the pane moved to another computer) begins with
+nothing, and the program is the same one. The page leaves one value with the program's library
+(`pencere.keep`, which the library answers itself and never asks of the program; `pencere.kept` is the
+page asking for it back, once, when it opens), and puts back what it needs from it. The program does not see
+either call and does not read the value: it holds the last that was left, for as long as it runs, and a value
+over a megabyte is refused (`message-too-long`) and the one before stays. `src/view/parts/memory.lua` makes it
+and puts it back; the helper that makes the calls is `src/view/lib/kept.lua`.
+
+The value is one table, each member left out where there is nothing to say: `filter` (the words of the filter),
+`folds` (`[key, folded]` pairs, the groups the person opened or folded), `search` (`kind`, `query`, `title`,
+`back`: the search on GitHub that is shown, and the list it came from), `cursor` (the key of the line the cursor
+is on), `open` (`kind`, `id`, `repo`, `number`, `title`, `state`: the pull request, issue or discussion that is
+open, as it can be asked for again), `diff` (`path`, `side`, `line`: the file of its diff and the line the caret
+is on), `field` (`path`, `line`, `side`, `start`, `start_side`: the comment begun under a line), `drafts`
+(`[slot, words]` pairs: the comment, review and form editors) and `words` (`[slot, words]` pairs: the fields of
+the diff). Which list is shown, what the lists hold and what a pull request holds are not in it: the program
+answers those (`boot`, `lists`, `pull`) as it does for a page that opens the first time.
+
+What is put back is read, not done: nothing is sent again, and what asks a person (the palette, a question, a
+dialog, the review, Work on and new issue forms) is not put back, though the words of the forms are, with
+their editors. Each member is checked before it is used, and one that is not what it should be is left out
+alone. A pull request that is `gone` is not shown as a failure and the list stays as it is; a failure of
+another kind is shown as it is for anything opened, and the place stays. Words that are on their way to GitHub
+(`comment`, `review`, `thread_add`, `thread_reply`, `create_issue`, `work_start`) are not left: GitHub may have
+them by the time the page is back. After a page failed and the program showed it again (`pencere.kept` says
+`failed`), the words are put back and the places are not (what failed may be what was kept), and the next value
+left has none.
 
 ## Topic
 

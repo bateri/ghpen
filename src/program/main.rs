@@ -92,7 +92,7 @@ fn failed(problem: Problem) -> Failed {
             words: "ghpen: GitHub asks to wait before the next question".to_owned(),
             status: 1,
         },
-        Problem::Failed(why) => Failed {
+        Problem::Failed(why) | Problem::Gone(why) => Failed {
             words: format!("ghpen: GitHub did not answer: {why}"),
             status: 1,
         },

@@ -141,6 +141,14 @@ pub struct Working {
 /// How often the panes of bateri are looked at for agents.
 pub const AGENTS_EVERY: Duration = Duration::from_secs(3);
 
+/// Why a pull request, an issue or a discussion could not be read: the words for the person, and whether
+/// GitHub said it is not there (any more), as against not being able to ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub words: String,
+    pub gone: bool,
+}
+
 /// Whether `gh` is there and signed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
@@ -638,9 +646,9 @@ impl Session {
     /// # Errors
     ///
     /// The words that say why not.
-    pub fn pull(&self, repo: &str, number: u64) -> Result<PullDetail, String> {
+    pub fn pull(&self, repo: &str, number: u64) -> Result<PullDetail, Unread> {
         let answer = self.shared.client.pull(repo, number, &|| false);
-        let mut detail = self.noted(answer)?;
+        let mut detail = self.noted_item(answer)?;
         self.state()
             .pending_comments
             .insert(detail.node_id.clone(), detail.own_pending.clone());
@@ -691,9 +699,9 @@ impl Session {
     /// # Errors
     ///
     /// The words that say why not.
-    pub fn issue(&self, repo: &str, number: u64) -> Result<IssueDetail, String> {
+    pub fn issue(&self, repo: &str, number: u64) -> Result<IssueDetail, Unread> {
         let answer = self.shared.client.issue(repo, number, &|| false);
-        let mut issue = self.noted(answer)?;
+        let mut issue = self.noted_item(answer)?;
         // (Whether the person is on it is told here, where their id is held.)
         issue.assigned = self
             .person_id()
@@ -706,9 +714,9 @@ impl Session {
     /// # Errors
     ///
     /// The words that say why not.
-    pub fn discussion(&self, repo: &str, number: u64) -> Result<DiscussionDetail, String> {
+    pub fn discussion(&self, repo: &str, number: u64) -> Result<DiscussionDetail, Unread> {
         let answer = self.shared.client.discussion(repo, number, &|| false);
-        self.noted(answer)
+        self.noted_item(answer)
     }
 
     /// The change of `path` in the pull request `number` of `repo`.
@@ -979,6 +987,13 @@ impl Session {
         self.shared.client.repo_of(folder, &|| false)
     }
 
+    /// What came of asking GitHub for one pull request, issue or discussion: as `noted`, and whether the
+    /// answer was that it is not there.
+    fn noted_item<T>(&self, answer: Result<T, Problem>) -> Result<T, Unread> {
+        let gone = matches!(answer, Err(Problem::Gone(_)));
+        self.noted(answer).map_err(|words| Unread { words, gone })
+    }
+
     /// What came of asking GitHub, as words; and what it says of the link is kept for the lists.
     fn noted<T>(&self, answer: Result<T, Problem>) -> Result<T, String> {
         match answer {
@@ -1068,7 +1083,7 @@ fn keep_link(state: &mut State, problem: Problem, now: u64) -> bool {
         Problem::Missing => state.link = Some(Link::Missing),
         Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
         Problem::RateLimited { until } => state.paused = Some(wait_until(until, now)),
-        Problem::Failed(_) => return false,
+        Problem::Failed(_) | Problem::Gone(_) => return false,
     }
     true
 }
@@ -1222,7 +1237,7 @@ fn connect(shared: &Arc<Shared>) {
             drop(state);
             shared.changed.notify_all();
         }
-        Err(Problem::Failed(why)) => {
+        Err(Problem::Failed(why) | Problem::Gone(why)) => {
             // `gh` answered, but not the person: it is not known whether they are signed in; the
             // reason is on the list that is asked.
             set(Link::Ready, None);
@@ -1595,7 +1610,7 @@ fn settle(shared: &Arc<Shared>, list: List, answer: Result<Loaded, Problem>) {
                     Problem::Missing => state.link = Some(Link::Missing),
                     Problem::SignedOut(why) => state.link = Some(Link::SignedOut(why)),
                     Problem::RateLimited { until } => state.paused = Some(wait_until(until, epoch)),
-                    Problem::Failed(_) => {}
+                    Problem::Failed(_) | Problem::Gone(_) => {}
                 }
                 let slot_error = state.paused.is_none() && state.link == Some(Link::Ready);
                 match list {

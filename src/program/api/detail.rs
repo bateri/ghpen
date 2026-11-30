@@ -40,14 +40,14 @@ fn pull(session: &Session, params: Which) -> Result<PullDetail, Failure> {
     which(&params)?;
     session
         .pull(&params.repo, params.number)
-        .map_err(Failure::Unavailable)
+        .map_err(Failure::from)
 }
 
 fn issue(session: &Session, params: Which) -> Result<IssueDetail, Failure> {
     which(&params)?;
     session
         .issue(&params.repo, params.number)
-        .map_err(Failure::Unavailable)
+        .map_err(Failure::from)
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,7 +67,7 @@ fn discussion(session: &Session, params: Which) -> Result<DiscussionDetail, Fail
     which(&params)?;
     session
         .discussion(&params.repo, params.number)
-        .map_err(Failure::Unavailable)
+        .map_err(Failure::from)
 }
 
 fn failure_log(session: &Session, params: Job) -> Result<Excerpt, Failure> {
