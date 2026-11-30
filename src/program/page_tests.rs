@@ -5876,6 +5876,122 @@ fn a_comment_under_a_line_that_is_on_its_way_does_not_come_back_when_the_page_st
     assert_eq!(gh.times("AddThread"), 1);
 }
 
+/// The answer of a comment was lost: the page says that it may have been sent and keeps the words. The page that
+/// comes back has the words, and one who was not told would send them a second time.
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_that_may_have_been_sent_says_so_again_when_the_page_starts_again_and_after_it_failed()
+{
+    let (gh, _session, mut page) = open_235();
+    let editor = compose_editor("comment:acme/api#235");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there: {why:?}: {}", said(&page)));
+    page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the field: {why:?}: {}", said(&page)));
+    page.type_text("Why j? Looks right").expect("the words");
+    page.advance(1.0).expect("the words stand still");
+    page.wait_for(WITHIN, |page| pressable(page, "comment-send"))
+        .unwrap_or_else(|why| panic!("Comment can be pressed: {why:?}: {}", said(&page)));
+    gh.set_writes(Writes::Lost);
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    // (The words are left again once they have stood still, and what is said of them with them.)
+    page.advance(1.0).expect("the words stand still");
+
+    let mut page = start_anew(page, "Waiting for");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text(&editor).as_deref() == Some("Why j? Looks right")
+            && page.says("It may have been sent")
+    })
+    .unwrap_or_else(|why| {
+        panic!(
+            "the words, and that they may have gone: {why:?}: {}",
+            said(&page)
+        )
+    });
+    assert_eq!(gh.times("AddComment"), 1);
+
+    // The page failed and is shown again: the pull request is not open, and its comment says the same once it is.
+    page.advance(0.3).expect("a moment");
+    let mut page = start_anew_after_failure(page, "Inbox");
+    assert!(!page.says("Waiting for"), "{}", said(&page));
+    page.press("3").expect("3");
+    page.wait_for(WITHIN, |page| page.says(AUDIT))
+        .unwrap_or_else(|why| panic!("the inbox: {why:?}: {}", said(&page)));
+    cursor_on(&mut page, AUDIT);
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text(&editor).as_deref() == Some("Why j? Looks right")
+            && page.says("It may have been sent")
+    })
+    .unwrap_or_else(|why| {
+        panic!(
+            "the words, and that they may have gone: {why:?}: {}",
+            said(&page)
+        )
+    });
+    assert_eq!(gh.times("AddComment"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_under_a_line_that_may_have_been_sent_says_so_again_when_the_page_starts_again() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    begin_line_comment(&mut page, "Half a thought");
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    gh.set_writes(Writes::Lost);
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}; {}", said(&page)));
+    page.advance(1.0).expect("the words stand still");
+
+    // The diff is open again with the field under its line: the words are in it, and what was said of them under it.
+    let mut page = start_anew(page, "Previous file");
+    page.wait_for(WITHIN, |page| {
+        page.says("Comment on line 38")
+            && page.field(&talk_field(slot)) == Some("Half a thought")
+            && page.says("It may have been sent")
+    })
+    .unwrap_or_else(|why| {
+        panic!(
+            "the words, and that they may have gone: {why:?}; {}",
+            said(&page)
+        )
+    });
+    assert_eq!(gh.times("AddThread"), 1);
+}
+
+/// An approval has no words: what may have been sent is the review, and its form says so when it is opened again.
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_review_that_may_have_been_sent_says_so_in_its_form_when_the_page_starts_again() {
+    let (gh, _session, mut page) = open_235();
+    gh.set_writes(Writes::Lost);
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .expect("the form");
+    page.press("right").expect("right");
+    page.wait_for(WITHIN, |page| pressable(page, "review-send"))
+        .expect("an approval can be sent with no words");
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so: {why:?}: {}", said(&page)));
+    page.advance(0.5).expect("a moment");
+
+    // The form is not put back (it asks a person), and says it to the one who opens it.
+    let mut page = start_anew(page, "Waiting for");
+    assert!(!page.says("Review acme/api #235"), "{}", said(&page));
+    assert!(!page.says("It may have been sent"), "{}", said(&page));
+    page.press("v").expect("v");
+    page.wait_for(WITHIN, |page| page.says("Review acme/api #235"))
+        .unwrap_or_else(|why| panic!("the form: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| page.says("It may have been sent"))
+        .unwrap_or_else(|why| panic!("it says so again: {why:?}: {}", said(&page)));
+    assert_eq!(gh.times("AddReview"), 1);
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn a_pull_request_that_is_not_there_any_more_leaves_the_list_as_it_is_and_says_nothing() {
@@ -6152,13 +6268,43 @@ fn a_package_that_is_made_wrong_is_put_back_as_far_as_it_is_right_and_does_not_s
             "filter": 7,
             "folds": ["a", [1, 2], ["b", "yes"]],
             "drafts": [7, ["", "words"], ["comment:acme/api#231", 7]],
-            "words": "no"
+            "words": "no",
+            "maybe": [7, ["comment:acme/api#231"], "review:", "words:", "elsewhere"]
         }),
         "Previous file",
     );
     page.wait_for(WITHIN, |page| page.says("Previous file"))
         .unwrap_or_else(|why| panic!("the diff: {why:?}: {}", page.words().join("|")));
     assert!(!page.says("Comment on line"), "{}", page.words().join("|"));
+    assert!(
+        !page.says("It may have been sent"),
+        "{}",
+        page.words().join("|")
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn words_that_may_have_been_sent_say_so_where_they_are_put_with_the_comment_on_the_pull_request() {
+    // The comment may have been sent, and its file is not in the pull request any more: the words are with the
+    // comment on the pull request, and so is what was said of them.
+    let (_gh, mut page) = open_seeded(
+        serde_json::json!({
+            "open": left_231(),
+            "diff": { "path": "src/gone.rs", "side": "right", "line": 38 },
+            "field": { "path": "src/gone.rs", "line": 38, "side": "right" },
+            "words": [["acme/api#231:src/gone.rs:right:38-38", "Half a thought"]],
+            "maybe": ["words:acme/api#231:src/gone.rs:right:38-38"]
+        }),
+        "Blocked: 1 check failing",
+    );
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#231-1")
+            .as_deref()
+            == Some("Half a thought")
+            && page.says("It may have been sent")
+    })
+    .unwrap_or_else(|why| panic!("the words: {why:?}: {}", page.words().join("|")));
 }
 
 #[test]

@@ -10,7 +10,9 @@
 -- It is left after every way into the page (`kit.at_end`) in which what it holds changed, as the state
 -- stands; the words written are left once they stand still, and a place that loses its words is left at
 -- once. Words that are on their way to GitHub (a comment, a review, a new issue, the start of work) are not
--- in it: GitHub may have them by the time the page is back, and they would be sent a second time.
+-- in it: GitHub may have them by the time the page is back, and they would be sent a second time. Words
+-- of which nothing said whether they went stay, and with them that it is so: the page that comes back
+-- says "It may have been sent" where it said it, or they would be sent again by one who was not told.
 -- After the page failed and the program showed it again, the words are put back and the places are not,
 -- and are left empty: they may be what failed.
 --
@@ -209,6 +211,40 @@ local function stood_of(value)
 	return out
 end
 
+-- The places of which the page says that their words may have been sent, in order: the comments by their
+-- place, the reviews and the fields by theirs with what they are before it. Nil where there are none.
+local function doubts()
+	local out = {}
+	local function add(name)
+		if text(name, MOST_NAME * 2) ~= nil then
+			out[#out + 1] = name
+		end
+	end
+	for slot in comment.state.problems do
+		if comment.maybe(slot) then
+			add(slot)
+		end
+	end
+	for id in review.state.problems do
+		if review.maybe(id) then
+			add("review:" .. id)
+		end
+	end
+	for slot in talk.state.problems do
+		if talk.maybe(slot) then
+			add("words:" .. slot)
+		end
+	end
+	if #out == 0 then
+		return nil
+	end
+	table.sort(out)
+	while #out > MOST_PLACES do
+		out[#out] = nil
+	end
+	return out
+end
+
 local function folds()
 	local out = {}
 	for key, folded in S.folds do
@@ -267,6 +303,7 @@ local function package()
 	local value = texts()
 	local words = text(S.filter, MOST_QUERY)
 	value.filter = (words ~= nil and words ~= "") and words or nil
+	value.maybe = doubts()
 	value.folds = folds()
 	value.search = search()
 	-- (Where the cursor is to go, until the list has come that has it.)
@@ -339,6 +376,9 @@ local function fit(value)
 	for _, each in words do
 		weight += #each[1] + #each[2]
 	end
+	for _, name in value.maybe or {} do
+		weight += #name
+	end
 	-- (Most packages are far under it, and are not measured: six bytes a byte is the most JSON makes of one.)
 	if weight * 6 + MOST_ELSE <= MOST_PACKAGE and #drafts <= MOST_PLACES and #words <= MOST_PLACES then
 		return value
@@ -372,6 +412,26 @@ local function put_words(told, put)
 			if place ~= nil and words ~= nil and filled(words) then
 				taken += 1
 				put(place, words)
+			end
+		end
+	end
+end
+
+-- The places of which it was said that their words may have been sent say it again.
+local function put_doubts(told)
+	if type(told) ~= "table" then
+		return
+	end
+	for index = 1, math.min(#told, MOST_PLACES) do
+		local name = text(told[index], MOST_NAME * 2)
+		if name ~= nil then
+			local id, slot = string.match(name, "^review:(.+)$"), string.match(name, "^words:(.+)$")
+			if id ~= nil then
+				review.doubt(id)
+			elseif slot ~= nil then
+				talk.doubt(slot)
+			elseif string.find(name, "^comment:") ~= nil then
+				comment.doubt(name)
 			end
 		end
 	end
@@ -416,6 +476,11 @@ local function shelve(slot)
 	local had = compose.words(general)
 	compose.fill(general, trimmed(had) == "" and entry.value or (had .. "\n\n" .. entry.value))
 	talk.state.words[slot] = nil
+	if talk.maybe(slot) then
+		-- (They may have been sent, and are said to be where they are now.)
+		talk.state.problems[slot] = nil
+		comment.doubt(general)
+	end
 end
 
 -- The comment that was begun under `field` of `open` is not shown again.
@@ -437,6 +502,8 @@ function memory.restore(was, failed)
 		put_words(was.words, function(slot, words)
 			talk.state.words[slot] = { value = words }
 		end)
+		-- (Of the words and not of a place: it is said after the page failed too.)
+		put_doubts(was.maybe)
 		if not failed then
 			local words = text(was.filter, MOST_QUERY)
 			if words ~= nil then

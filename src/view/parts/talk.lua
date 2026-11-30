@@ -622,6 +622,20 @@ function talk.sendable()
 	return trimmed(state_of(slot).value) ~= "" and not T.sending[slot]
 end
 
+-- What is said under a box where nothing says whether its words went.
+local MAYBE = "It may have been sent. Look at the pull request before sending it again."
+
+-- Whether the words of `slot` may have been sent: it is said under them until they are sent again.
+function talk.maybe(slot)
+	return T.problems[slot] == MAYBE
+end
+
+-- The words of `slot` may have been sent, and it is said so under them (a page that starts again says what
+-- it said).
+function talk.doubt(slot)
+	T.problems[slot] = MAYBE
+end
+
 -- The place the words of a comment on `line` (or on the lines `start` to `line`) of `side` of `path` are written.
 function talk.slot(open, path, line, side, start)
 	return string.format("%s#%d:%s:%s:%d-%d", open.repo, open.number, path, side, start or line, line)
@@ -633,7 +647,11 @@ function talk.comment(open, path, line, side, start, start_side, index)
 	local slot = talk.slot(open, path, line, side, start)
 	T.field = { slot = slot, path = path, line = line, side = side, startLine = start, startSide = start_side, index = index }
 	T.focus = nil
-	T.problems[slot] = nil
+	-- (What went wrong the last time is not said of a field opened anew; that its words may have been sent
+	-- is, for as long as they are there to be sent again.)
+	if not talk.maybe(slot) then
+		T.problems[slot] = nil
+	end
 	T.want, T.tries = u:field(field_name(slot)), 0
 	return b.merge({ redraw = true }, u:focus(nil))
 end
@@ -699,7 +717,7 @@ end
 -- What went wrong with `slot` is told under its box.
 local function problem(slot, err)
 	if err.code == "may-have-been-sent" then
-		T.problems[slot] = "It may have been sent. Look at the pull request before sending it again."
+		T.problems[slot] = MAYBE
 	else
 		T.problems[slot] = err.message or err.code
 	end

@@ -26,6 +26,20 @@ function comment.slot(info)
 	return slot_of(info)
 end
 
+-- What is said under the field where nothing says whether the words went.
+local MAYBE = "It may have been sent. Look at the conversation before sending it again."
+
+-- Whether the words of `slot` may have been sent: it is said under them until they are sent again.
+function comment.maybe(slot)
+	return C.problems[slot] == MAYBE
+end
+
+-- The words of `slot` may have been sent, and it is said so under them (a page that starts again says
+-- what it said, and words that are put with the comment bring it with them).
+function comment.doubt(slot)
+	C.problems[slot] = MAYBE
+end
+
 -- Whether Comment can be pressed now: there are words, and none is on its way.
 function comment.sendable(info)
 	local slot = slot_of(info)
@@ -56,7 +70,7 @@ function comment.send(info, detail, follow)
 			if err.code == "may-have-been-sent" then
 				-- Nothing says whether it was: the conversation is read again, and the words stay for the
 				-- person to look at it first.
-				C.problems[slot] = "It may have been sent. Look at the conversation before sending it again."
+				C.problems[slot] = MAYBE
 				act.panel_refresh()
 			else
 				C.problems[slot] = err.message or err.code

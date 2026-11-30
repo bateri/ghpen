@@ -43,6 +43,19 @@ local function slot_of(id)
 	return "review:" .. id
 end
 
+-- What is said in the form where nothing says whether the review went.
+local MAYBE = "It may have been sent. Look at the pull request before sending it again."
+
+-- Whether the review of the pull request `id` may have been sent: the form says so until it is sent again.
+function review.maybe(id)
+	return R.problems[id] == MAYBE
+end
+
+-- The review of `id` may have been sent, and its form says so (a page that starts again says what it said).
+function review.doubt(id)
+	R.problems[id] = MAYBE
+end
+
 -- The review the person has begun and not sent (`pull`'s `pending`), or nil.
 local function pending_of(detail)
 	return detail ~= nil and detail.pending or nil
@@ -159,7 +172,7 @@ function review.send(detail)
 			if err.code == "may-have-been-sent" then
 				-- Nothing says whether it was: the pull request is read again, the form stays with the words,
 				-- and the person looks at the reviews before sending it again.
-				R.problems[id] = "It may have been sent. Look at the pull request before sending it again."
+				R.problems[id] = MAYBE
 				act.panel_refresh()
 			else
 				R.problems[id] = err.message or err.code
