@@ -5,8 +5,8 @@ macOS on Apple silicon (`arm64`) and for Linux on `arm64` and `x86_64`, two for 
 `ghpen-<version>-<target>` and `ghpen-no-terminal-<version>-<target>`, a `SHA256SUMS` that
 names the six, and an `app.json` with its signature `app.json.sig`, which a terminal that follows
 ghpen reads (pencere's `apps.md`). There is no Intel Mac file: bateri, the terminal that shows
-the page, runs on Apple silicon only. Every step a machine can check is in `tools/release.mjs`,
-behind the `make` targets below. This file is the order of the steps and the reasons for them.
+the page, runs on Apple silicon only. Every step a machine can check is in `tools/release.mjs` and in
+pencere's `tools/pen-dist.mjs`, behind the `make` targets below. This file is the order of the steps and the reasons for them.
 
 ## Two files for each target
 
@@ -31,16 +31,20 @@ release only moves that section under a version and a date; it does not write it
 
 Each of the six programs is the Rust program with its page (`src/view/`) and pictures
 (`src/assets/`) carried in it, built by cargo for one target, once with the drawing and once
-without, in the profile of what is shipped (`--profile dist`). So a release needs:
+without, in the profile of what is shipped (`--profile dist`). They are built on GitHub's machines, by
+pencere's `pen-dist` workflow, which `.github/workflows/dist.yml` calls at a commit of pencere, the
+same way for every pen: each target on a runner of its own system and architecture (a Mac on Apple
+silicon, Linux on `arm64` and on `x86_64`), so there is no emulation and no cross toolchain; the
+Linux ones in a container of `rust:1.99.1-alpine`, whose C compiler targets musl; with Rust 1.99.1,
+the toolchain the gate runs with; from nothing, with no cache; and each file attested as built by
+that workflow from the commit it was given. So a release needs:
 
-- Rust 1.99, the toolchain the gate runs with, on a machine of each target: a Mac on Apple silicon,
-  and Linux on `arm64` and on `x86_64`, each with its target added (`rustup target add
-  aarch64-unknown-linux-musl`, and so on) and, on Linux, `musl-tools`. Each file is built where it
-  runs: no emulation and no cross toolchain.
 - pencere as `Cargo.lock` takes it: cargo builds it into each file from that source, the commit of
   its repository `Cargo.toml` names. Nothing of pencere's is downloaded ready-made.
-- Node, for `tools/release.mjs`: it is the one step of a release that is not cargo's.
-- `gh`, logged in, to make the GitHub release.
+- Node, for `tools/release.mjs` and `tools/pen-dist.mjs` (`make dist-ci` fetches the second from
+  pencere, at the commit `dist.yml` names, into `.cache/pen-dist`).
+- `gh`, logged in, to start and read the workflows, to check the files' attestations and to make the
+  GitHub release.
 - The signing key, on the maintainer's machine: `app.json` is signed with the key `pencere key`
   makes, kept in `~/.config/pencere/signing.key` (`PENCERE_SIGNING_KEY` names another file). It is
   the "bateri" key, the one bateri carries the public half of to follow ghpen without asking:
@@ -50,9 +54,13 @@ without, in the profile of what is shipped (`--profile dist`). So a release need
 - A `pencere` command that has `dist`, the one `Cargo.lock` takes: `make pencere` builds it, in the
   folder the pens share for that commit (`make pencere-dir` says where; `PENCERE` names another).
 
-The files are built on the maintainers' machines and not by a workflow: an executable that a
-workflow built is one that a pushed tag changes without a maintainer's decision. CI runs the gate
-(`make check`) on Linux and macOS on every push and pull request; a release runs it again here.
+The files are built by a workflow and signed here. The workflow builds only when the maintainer
+pushes the release commit to `release/v<version>` (`make dist-ci`), and a pushed tag starts
+nothing; its files enter a release only once their attestations say that pencere's `pen-dist`
+workflow, at the commit of pencere `dist.yml` names, built them on GitHub's own runners from the
+commit being released. The signing key never leaves the maintainer's machine. CI runs the gate
+(`make check`) on Linux and macOS on every push to `main` or to a release branch and on every pull
+request; `make release` takes its result for the release commit and does not run it again here.
 
 ## A release
 
@@ -64,35 +72,43 @@ From a clean `main`:
    as `Release ghpen 0.2.0`.
    The first release, `0.1.0`, is the version `Cargo.toml` already says: while the changelog has no
    released section, `prepare` takes that version as it is (and refuses a lower one).
-2. From that commit, on a clean tree, on a machine of each target: `make dist
-   TARGET=<target>`, which builds `dist/release/ghpen-0.2.0-<target>` and then
-   `dist/release/ghpen-no-terminal-0.2.0-<target>`: two builds, so a target takes twice as long as a
-   single build. Gather the six in `dist/release` on the machine that releases, then `make sums` has
+2. From that commit, on a clean tree: `make dist-ci` pushes it to `release/v0.2.0`, which starts
+   the gate and the build on GitHub, waits for the build, and takes the six files (two for each
+   target, made there by `make dist TARGET=<target>`) into `dist/release` once each one's
+   attestation holds. If it stopped before it took them, `make dist-fetch` takes the files of the
+   commit's newest green build. Then `make sums` has
    `pencere dist` write `SHA256SUMS`, the `app.json` and `app.json.sig`: what the program needs of a
    terminal is not typed, `pencere dist` starts the file without the drawing of this machine's
    target and reads what it says, and the
    earlier releases that `app.json` lists come from the `app.json` of the release before (the
    latest on GitHub; `DIST_FLAGS="--previous <file>"` names another, `--previous none` is for the
-   first release, `0.1.0`: there is no release before it to list). The file names carry the version, so a `dist/release` built before the version moved is refused; nothing can
-   tell which source a file of the right version was built from, so build them after the commit
-   and not before.
-3. `make release` runs the gate (`make check`; `make fake-host` builds the stand-in terminal its
-   tests play ghpen in), then the release checks, then makes the annotated tag `v0.2.0` with the
+   first release, `0.1.0`: there is no release before it to list). The file names carry the version, so a `dist/release` built before the version
+   moved is refused, and the attestations say which commit each file was built from.
+3. `make release` takes the gate's result for the release commit on GitHub (wait for it with `gh
+   run watch` if it is still running), checks again that the six files were built from that commit,
+   runs the release checks, then makes the annotated tag `v0.2.0` with the
    changelog section as its message. Nothing is pushed.
 4. `make publish` pushes `main` and the tag in one atomic push, then makes the GitHub release
-   with the changelog section as its notes and the nine files.
+   with the changelog section as its notes and the nine files, and deletes the branch
+   `release/v0.2.0`.
 5. Check it: `gh release view v0.2.0`.
    Then `install.sh` (the README's Install) installs it: `curl -fsSL
    https://raw.githubusercontent.com/bateri/ghpen/main/install.sh | sh`.
 
-If a check fails, nothing has left the machine: fix it, amend or add a commit, and run the step
-again. A tag that was made but not pushed can be deleted with `git tag -d <tag>`. A pushed tag is
+If a check fails, nothing has left the machine but the branch `make dist-ci` pushed, which is
+replaced when it runs again (`git push origin --delete release/v<version>` deletes it): fix it,
+amend or add a commit, and run the step again. A tag that was made but not pushed can be deleted with `git tag -d <tag>`. A pushed tag is
 never moved; a broken release is followed by a new version. If the push went and `gh` failed, the
 tag is on `origin` and the release is not: make it by hand with `gh release create v0.2.0
 --verify-tag` and the files of `dist/release`.
 
 ### What the release checks refuse
 
+- a file of the build whose attestation does not say that pencere's `pen-dist` workflow, at the
+  commit `dist.yml` names, built it on GitHub's own runners from the commit being released (nothing
+  is taken into `dist/release` then);
+- a release commit whose gate on GitHub is not finished and green, or a `dist/release` whose
+  executables are not, by their attestations, built from that commit;
 - a version that is not after the last, or a `Cargo.toml` that disagrees with the newest changelog
   section;
 - an `## [Unreleased]` section that still holds changes, or an empty release section;
@@ -111,4 +127,5 @@ tag is on `origin` and the release is not: make it by hand with `gh release crea
 ## Who releases
 
 `make publish` makes the release under the project's name. Only a maintainer runs it. Everything
-before it (prepare, commit, dist, tag) can be undone locally.
+before it can be undone: prepare, commit and tag here, and the branch `make dist-ci` pushed with
+`git push origin --delete release/v<version>`.
