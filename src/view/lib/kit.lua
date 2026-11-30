@@ -24,6 +24,9 @@ local S = {
 	-- What `boot` said, and why there is none.
 	boot = nil,
 	boot_error = nil,
+	-- What the page left for itself (`parts/memory.lua`) is put back, and `boot` was said: the page is a
+	-- screen a person can use only after both.
+	remembered = false,
 	-- What the topic `lists` last said (`docs/calls.md`): whether `gh` is there and signed in, who the
 	-- person is, the dots of the tabs.
 	topic = nil,
@@ -50,6 +53,8 @@ local SIZES = SIZE
 -- --- What the page does is gathered into one reply ----------------------------------------------
 
 local gathered = nil
+-- What is told as a way into the page is done, before its reply is made (`at_end`).
+local ending = nil
 -- The colouring of an editor's language (`@pencere/syntax`), by the editor's name: what each has for its
 -- editor goes out with every reply, before the page's own (they were made against the text as it was).
 local syntaxes = {}
@@ -61,6 +66,9 @@ end
 -- The reply of a way into the page: `reply` with what was gathered and what the languages have for their
 -- editors.
 local function take(reply)
+	if ending ~= nil then
+		reply = b.merge(reply, ending())
+	end
 	local out = nil
 	for name, syntax in syntaxes do
 		local asks = syntax:asks()
@@ -254,6 +262,11 @@ return {
 	gather = gather,
 	syntaxes = syntaxes,
 	take = take,
+	-- `fn` is told as every way into the page is done (an event, an answer, a message of a topic), before
+	-- its reply is made, and may add to it: what the page leaves with its program.
+	at_end = function(fn)
+		ending = fn
+	end,
 	call = call,
 	icon = icon,
 	zoom = zoom,

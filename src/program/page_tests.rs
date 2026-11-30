@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use pencere_drive::headless::{Error, Headless, InProcess};
+use pencere_drive::headless::{Calls, Error, Headless, InProcess, Peer};
 
 use crate::github::exec::{Call, Gh};
 use crate::options;
@@ -225,6 +225,8 @@ pub(crate) struct Canned {
     /// The conversations resolved (`true`) or opened again (`false`) since the test began, by their id: the
     /// pull request's read says so after, as GitHub's does.
     resolved: Mutex<std::collections::HashMap<String, bool>>,
+    /// The pull requests and issues (by number) that GitHub has not any more: their reads say so.
+    gone: Mutex<Vec<u64>>,
 }
 
 impl Canned {
@@ -245,7 +247,16 @@ impl Canned {
             lookup_fails: std::sync::atomic::AtomicBool::new(false),
             desk: Mutex::new(None),
             resolved: Mutex::new(std::collections::HashMap::new()),
+            gone: Mutex::new(Vec::new()),
         })
+    }
+
+    /// From now on GitHub has no pull request or issue numbered `number`.
+    pub(crate) fn lose(&self, number: u64) {
+        self.gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(number);
     }
 
     /// From now on the person has a review begun (on github.com, say) with `comments` in it.
@@ -954,7 +965,17 @@ impl Gh for Canned {
                     {
                         return ran(true, &text, "");
                     }
-                    return match Self::item(call, folder, ending) {
+                    let number = call
+                        .stdin
+                        .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+                        .and_then(|body| body["variables"]["number"].as_u64());
+                    let lost = number.is_some_and(|number| {
+                        self.gone
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .contains(&number)
+                    });
+                    return match Self::item(call, folder, ending).filter(|_| !lost) {
                         Some(text) => ran(true, &self.with_desk(self.now(&text)), ""),
                         None => ran(
                             true,
@@ -1168,6 +1189,17 @@ pub(crate) fn open(
     ready: &str,
 ) -> Result<Page, Error> {
     let program = InProcess::new(options(session, &Arc::new(Mutex::new(None))));
+    open_on(program, size, fonts, ready)
+}
+
+/// The page on `program`, at `size`, until it says `ready`. A program the page ran on before gives it
+/// what that one left (`start_anew`).
+pub(crate) fn open_on(
+    program: InProcess,
+    size: (f32, f32),
+    fonts: Option<&pencere_drive::shot::Fonts>,
+    ready: &str,
+) -> Result<Page, Error> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |since| since.as_secs_f64());
@@ -5498,4 +5530,441 @@ fn the_head_has_the_button_where_it_has_room_and_the_line_of_keys_where_it_has_n
     page.press("escape").expect("escape");
     page.wait_for(WITHIN, |page| !form_is_open(page) && page.says("#231"))
         .unwrap_or_else(|why| panic!("the list is back: {why:?}: {}", said(&page)));
+}
+
+// --- A page that starts again ---------------------------------------------------------------------------
+//
+// The terminal may start the page anew while the program runs on (it was updated, the pane moved to
+// another computer). The page begins with nothing, and the program's library gives it back what it left
+// (`src/view/parts/memory.lua`). These start it again as a terminal does, on the `InProcess` the page
+// ran on: a new one would be a new conversation, which holds nothing.
+
+/// The view is over, and says why.
+fn over(result: Result<(), Error>, why: &str) {
+    assert!(
+        matches!(&result, Err(Error::Closed(said)) if said.contains(why)),
+        "{result:?}"
+    );
+}
+
+/// The terminal starts the view again while the program runs on, and the page is made anew on that program
+/// until it says `ready`.
+fn start_anew(page: Page, ready: &str) -> Page {
+    start_anew_at(page, WIDE, ready)
+}
+
+/// The same in a page of `size`.
+fn start_anew_at(mut page: Page, size: (f32, f32), ready: &str) -> Page {
+    assert!(page.peer_mut().restart(), "the view was shown");
+    over(
+        page.wait_for(WITHIN, |_| false),
+        "the terminal started the view again",
+    );
+    open_on(page.into_peer(), size, None, ready)
+        .unwrap_or_else(|why| panic!("the page again, until {ready:?}: {why:?}"))
+}
+
+/// The same where the page failed and the program shows it again: the page is told so.
+fn start_anew_after_failure(mut page: Page, ready: &str) -> Page {
+    assert!(
+        page.peer_mut().restart_after_failure(),
+        "the view was shown"
+    );
+    over(page.wait_for(WITHIN, |_| false), "the page failed");
+    open_on(page.into_peer(), WIDE, None, ready)
+        .unwrap_or_else(|why| panic!("the page again, until {ready:?}: {why:?}"))
+}
+
+/// The words in the filter's field.
+fn filter_words(page: &Page) -> Option<String> {
+    page.field("filter/field").map(str::to_owned)
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_that_starts_again_has_what_it_was_left_with_the_diff_the_words_and_the_list_behind() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    gh.waiting("PRR_231_pending", 1);
+    // A group that begins folded is opened, and the filter has words.
+    page.press("end").expect("end");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Duplicate of the rate limit work"))
+        .unwrap_or_else(|why| panic!("the closed ones: {why:?}: {}", said(&page)));
+    page.press("/").expect("slash");
+    page.type_text("rate").expect("the filter");
+    page.wait_for(WITHIN, |page| {
+        page.says("Duplicate of the rate limit work") && !page.says("#233")
+    })
+    .unwrap_or_else(|why| panic!("the filtered list: {why:?}: {}", said(&page)));
+    // The keys of the list are the arrows still: the cursor goes to the first pull request, and is opened.
+    for _ in 0..8 {
+        if cursor(&page).contains("#231") {
+            break;
+        }
+        page.press("up").expect("up");
+        page.advance(0.1).expect("a moment");
+    }
+    cursor_on(&mut page, "#231");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    // Words for the pull request, which no field holds once its diff covers it.
+    page.press("shift+m").expect("shift and m");
+    let editor = compose_editor("comment:acme/api#231");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the words: {why:?}: {}", said(&page)));
+    page.type_text("A thought for the panel")
+        .expect("the words");
+    page.press("escape").expect("escape");
+    // Its diff, and a comment begun under a line.
+    page.click("file:1").expect("a file");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff and its conversations: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("the zones settle");
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(&page)));
+    page.type_text("Half a thought").expect("the words");
+    // (The words are left once they have stood still.)
+    page.advance(1.0).expect("the words stand still");
+
+    let mut page = start_anew(page, "Comment on line 38");
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    assert_eq!(page.field(&talk_field(slot)), Some("Half a thought"));
+    assert!(
+        typing_in_field(&page, &talk_field(slot)),
+        "the keyboard is in the field: {:?}",
+        page.focus()
+    );
+    assert!(page.says("Previous file"), "{}", said(&page));
+    let text = page.editor_text("diff").expect("the document");
+    let at = text.find("let plan = Plan::of(key);").expect("the line");
+    let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+    assert_eq!(
+        page.editor("diff").expect("the editor").main().head,
+        start,
+        "the caret is on the line it was on"
+    );
+    // Behind the diff is the pull request, with its words, and behind it the list as it was.
+    page.press("escape").expect("escape");
+    page.click("diff-back").expect("back");
+    page.wait_for(WITHIN, |page| page.says("DESCRIPTION"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#231-0")
+            .as_deref()
+            == Some("A thought for the panel")
+    })
+    .unwrap_or_else(|why| panic!("the words of the panel: {why:?}: {}", said(&page)));
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| !page.says("DESCRIPTION"))
+        .unwrap_or_else(|why| panic!("the list: {why:?}: {}", said(&page)));
+    assert_eq!(filter_words(&page).as_deref(), Some("rate"));
+    assert!(
+        page.says("Duplicate of the rate limit work"),
+        "{}",
+        said(&page)
+    );
+    assert!(!page.says("#233"), "{}", said(&page));
+    cursor_on(&mut page, "#231");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_that_starts_again_has_the_cursor_where_it_was_on_the_list_it_was_on() {
+    let gh = Canned::new(Mode::Fine);
+    let state = tempfile::tempdir().expect("a folder");
+    let session = session_keeping(&gh, true, &Panes::new(), Some(state.path()));
+    let mut page = open(&session, WIDE, None, "Needs you").expect("the page opens");
+    page.press("2").expect("2");
+    page.wait_for(WITHIN, |page| page.says("Waiting for you"))
+        .unwrap_or_else(|why| panic!("the reviews: {why:?}: {}", said(&page)));
+    page.press("down").expect("down");
+    page.press("down").expect("down");
+    page.advance(0.3).expect("a moment");
+    let was = cursor(&page);
+    assert!(!was.is_empty(), "{}", said(&page));
+    // (The list that is shown is the program's: it remembers it, and the page asks it.)
+    let mut page = start_anew(page, "Waiting for you");
+    cursor_on(&mut page, &was);
+    assert_eq!(cursor(&page), was);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_that_starts_again_is_on_the_search_it_was_on_and_escape_goes_back_to_the_list_it_came_from()
+ {
+    let (_gh, _session, mut page) = open_lists(MID);
+    page.press("2").expect("2");
+    page.wait_for(WITHIN, |page| page.says("Waiting for you"))
+        .unwrap_or_else(|why| panic!("the reviews: {why:?}: {}", said(&page)));
+    page.press("g").expect("g");
+    page.wait_for(WITHIN, |page| page.says("Pull requests in acme/api"))
+        .unwrap_or_else(|why| panic!("the card: {why:?}: {}", said(&page)));
+    page.type_text("retry").expect("typed");
+    page.wait_for(WITHIN, |page| {
+        page.says("Search pull requests on GitHub for")
+    })
+    .unwrap_or_else(|why| panic!("{why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| {
+        page.says("Search: retry") && page.says("Results")
+    })
+    .unwrap_or_else(|why| panic!("the search: {why:?}: {}", said(&page)));
+    let mut page = start_anew_at(page, MID, "Search: retry");
+    page.wait_for(WITHIN, |page| page.says("Results"))
+        .unwrap_or_else(|why| panic!("the results: {why:?}: {}", said(&page)));
+    // Escape goes back to the list the search was begun from, not to the first one.
+    page.press("escape").expect("escape");
+    page.wait_for(WITHIN, |page| page.says("Waiting for you"))
+        .unwrap_or_else(|why| panic!("the reviews again: {why:?}: {}", said(&page)));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_comment_that_was_sent_does_not_come_back_when_the_page_starts_again_at_once() {
+    let (gh, _session, mut page) = open_235();
+    let editor = compose_editor("comment:acme/api#235");
+    page.wait_for(WITHIN, |page| page.editor_text(&editor).is_some())
+        .unwrap_or_else(|why| panic!("the field is there: {why:?}: {}", said(&page)));
+    page.press("shift+m").expect("shift and m");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the field: {why:?}: {}", said(&page)));
+    page.type_text("Why j? Looks right").expect("the words");
+    // The words are left once they have stood still.
+    page.advance(1.0).expect("the words stand still");
+    page.wait_for(WITHIN, |page| pressable(page, "comment-send"))
+        .unwrap_or_else(|why| panic!("Comment can be pressed: {why:?}: {}", said(&page)));
+    page.press("mod+enter").expect("command and enter");
+    page.wait_for(WITHIN, |_| gh.times("AddComment") == 1)
+        .unwrap_or_else(|why| panic!("one comment: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#235-1")
+            .as_deref()
+            == Some("")
+    })
+    .unwrap_or_else(|why| panic!("the field is empty: {why:?}: {}", said(&page)));
+    // The terminal starts the page again before the words could stand still: what GitHub has is not back.
+    let page = start_anew(page, "Waiting for");
+    assert!(!page.says("Why j? Looks right"), "{}", said(&page));
+    assert_ne!(
+        page.editor_text("compose-comment:acme/api#235-0")
+            .as_deref(),
+        Some("Why j? Looks right")
+    );
+    assert_eq!(gh.times("AddComment"), 1);
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_pull_request_that_is_not_there_any_more_leaves_the_list_as_it_is_and_says_nothing() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    open_panel(&mut page, "#231", "Blocked: 1 check failing");
+    assert_eq!(gh.times("PullDetail"), 1);
+    page.advance(0.3).expect("a moment");
+    // Gone from GitHub while the terminal was being updated.
+    gh.lose(231);
+    let mut page = start_anew(page, "Needs you");
+    page.wait_for(WITHIN, |_| gh.times("PullDetail") >= 2)
+        .unwrap_or_else(|why| panic!("it is asked for again: {why:?}: {}", said(&page)));
+    page.advance(0.3).expect("a moment");
+    assert!(!page.says("DESCRIPTION"), "{}", said(&page));
+    assert!(!pressable(&page, "panel-close"), "{}", said(&page));
+    assert!(!said(&page).contains("Could not"), "{}", said(&page));
+    assert!(page.says("#231") && page.says("#96"), "{}", said(&page));
+    // What it left is what is there now: the list, and the next time too.
+    let page = start_anew(page, "Needs you");
+    assert!(!page.says("DESCRIPTION"), "{}", said(&page));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_shown_again_after_it_failed_has_the_words_and_not_the_places_and_neither_does_the_next() {
+    let (gh, _session, mut page) = open_lists(WIDE);
+    gh.waiting("PRR_231_pending", 1);
+    page.press("/").expect("slash");
+    page.type_text("rate").expect("the filter");
+    page.wait_for(WITHIN, |page| !page.says("#233"))
+        .unwrap_or_else(|why| panic!("the filtered list: {why:?}: {}", said(&page)));
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    page.press("shift+m").expect("shift and m");
+    let editor = compose_editor("comment:acme/api#231");
+    page.wait_for(WITHIN, |page| typing_in(page, &editor))
+        .unwrap_or_else(|why| panic!("the keyboard is in the words: {why:?}: {}", said(&page)));
+    page.type_text("A thought for the panel")
+        .expect("the words");
+    page.press("escape").expect("escape");
+    page.click("file:1").expect("a file");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff and its conversations: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("the zones settle");
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field: {why:?}; {}", said(&page)));
+    page.type_text("Half a thought").expect("the words");
+    page.advance(1.0).expect("the words stand still");
+
+    // The page failed where the person was: it is shown again with the words, and with the list.
+    let mut page = start_anew_after_failure(page, "Needs you");
+    assert!(
+        !page.says("DESCRIPTION") && !page.says("Previous file"),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(filter_words(&page).unwrap_or_default(), "");
+    assert!(
+        page.says("#233"),
+        "the list is not filtered: {}",
+        said(&page)
+    );
+    // The next time the terminal starts it again, with nothing done between, it is the same.
+    let mut page = {
+        page.advance(0.3).expect("a moment");
+        start_anew(page, "Needs you")
+    };
+    assert!(
+        !page.says("DESCRIPTION") && !page.says("Previous file"),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(filter_words(&page).unwrap_or_default(), "");
+    assert!(page.says("#233"), "{}", said(&page));
+    // The words of both places are where they were written.
+    cursor_on(&mut page, "#231");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Blocked: 1 check failing"))
+        .unwrap_or_else(|why| panic!("the pull request: {why:?}: {}", said(&page)));
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("compose-comment:acme/api#231-0")
+            .as_deref()
+            == Some("A thought for the panel")
+    })
+    .unwrap_or_else(|why| panic!("the words of the panel: {why:?}: {}", said(&page)));
+    page.click("file:1").expect("a file");
+    page.wait_for(WITHIN, |page| {
+        page.editor_text("diff")
+            .is_some_and(|text| text.contains("pub struct Limiter"))
+            && page.says("This 600 should come from the plan")
+    })
+    .unwrap_or_else(|why| panic!("the diff again: {why:?}; {}", said(&page)));
+    page.advance(0.5).expect("the zones settle");
+    caret_on(&mut page, "let plan = Plan::of(key);");
+    page.press("enter").expect("enter");
+    page.wait_for(WITHIN, |page| page.says("Comment on line 38"))
+        .unwrap_or_else(|why| panic!("the field again: {why:?}; {}", said(&page)));
+    let slot = "acme/api#231:src/api/limits.rs:right:38-38";
+    page.wait_for(WITHIN, |page| {
+        page.field(&talk_field(slot)) == Some("Half a thought")
+    })
+    .unwrap_or_else(|why| panic!("the words of the field: {why:?}: {}", said(&page)));
+}
+
+/// A stand-in program that holds the page's `pencere.kept` until the test lets it go, and is a `Calls` in
+/// all else (which answers the pair itself, at once).
+struct Holding {
+    calls: Calls,
+    held: Vec<String>,
+    holding: bool,
+}
+
+impl Peer for Holding {
+    fn opened(&mut self) {
+        self.calls.opened();
+    }
+    fn heard(&mut self, message: &str) {
+        if self.holding && message.contains("\"pencere.kept\"") {
+            self.held.push(message.to_owned());
+        } else {
+            self.calls.heard(message);
+        }
+    }
+    fn said(&mut self) -> Vec<String> {
+        self.calls.said()
+    }
+}
+
+impl Holding {
+    /// The program answers what it held.
+    fn let_go(&mut self) {
+        self.holding = false;
+        for message in std::mem::take(&mut self.held) {
+            self.calls.heard(&message);
+        }
+    }
+}
+
+/// Whether the page has asked to hear the topic `lists`, which it does only once it is the screen of the
+/// lists.
+fn asked_for_lists(calls: &Calls) -> bool {
+    calls
+        .subscriptions()
+        .iter()
+        .any(|each| each.topic == "lists")
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_page_asks_for_no_list_until_boot_and_what_it_left_have_both_answered() {
+    // `boot` is answered; what the page left is not: nothing is asked of the lists, so no change of the
+    // person's can come before the answer to be written over by it.
+    let mut page = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(WIDE.0, WIDE.1)
+        .limits(limits(None))
+        .peer(Holding {
+            calls: Calls::new(),
+            held: Vec::new(),
+            holding: true,
+        })
+        .open()
+        .expect("the page opens");
+    assert!(
+        page.peer_mut()
+            .calls
+            .answer("boot", Ok(serde_json::json!({ "inBateri": false })))
+    );
+    page.advance(0.5).expect("a moment");
+    assert_eq!(page.peer_mut().held.len(), 1, "it asked for what it left");
+    assert!(!asked_for_lists(&page.peer_mut().calls));
+    assert!(
+        !page.says("Filter pull requests"),
+        "{}",
+        page.words().join("|")
+    );
+    // The answer comes, and the lists are asked for.
+    page.peer_mut().let_go();
+    page.wait_for(WITHIN, |page| asked_for_lists(&page.peer().calls))
+        .unwrap_or_else(|why| panic!("the lists: {why:?}: {}", page.words().join("|")));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_page_asks_for_no_list_until_boot_has_answered_though_what_it_left_has() {
+    let mut page = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(WIDE.0, WIDE.1)
+        .limits(limits(None))
+        .peer(Calls::new())
+        .open()
+        .expect("the page opens");
+    page.advance(0.5).expect("a moment");
+    assert_eq!(page.peer_mut().methods(), vec!["boot"]);
+    assert!(!asked_for_lists(page.peer_mut()));
+    assert!(
+        page.peer_mut()
+            .answer("boot", Ok(serde_json::json!({ "inBateri": false }))),
+        "boot was asked"
+    );
+    page.wait_for(WITHIN, |page| asked_for_lists(page.peer()))
+        .unwrap_or_else(|why| panic!("the lists: {why:?}: {}", page.words().join("|")));
 }

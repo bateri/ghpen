@@ -14,6 +14,7 @@ local head = require("./parts/head")
 local help = require("./parts/help")
 local list = require("./parts/list")
 local lists = require("./parts/lists")
+local memory = require("./parts/memory")
 local new = require("./parts/new")
 local palette = require("./parts/palette")
 local panel = require("./parts/panel")
@@ -515,7 +516,7 @@ act.run = command
 -- Which of the screens the page is on: the boot, the two Connect screens, the list that is asked for or
 -- could not be, or the list.
 local function screen()
-	if S.boot == nil or S.topic == nil then
+	if S.boot == nil or S.topic == nil or not S.remembered then
 		return "boot"
 	end
 	local link = S.topic.link
@@ -1033,7 +1034,8 @@ end
 
 -- --- Starting -----------------------------------------------------------------------------------------------
 
-data.start()
+kit.at_end(memory.leave)
+data.start(memory.restore)
 
 return {
 	render = render,

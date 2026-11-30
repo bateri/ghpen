@@ -48,6 +48,8 @@ local T = {
 	-- would take it still to hold what it did (`u:field_text`).
 	fields = {},
 	before = {},
+	-- The fields the host has made since they were drawn, whose words were said once the host had them.
+	filled = {},
 	-- The field the keyboard is to go to once it is on the page (a zone is made a frame or two after the
 	-- page asks for it), and how many times it was asked to.
 	want = nil,
@@ -518,6 +520,7 @@ function talk.finish()
 	for name in T.before do
 		if not T.fields[name] then
 			u:field_text(name, false)
+			T.filled[name] = nil
 		end
 	end
 	T.before = {}
@@ -540,6 +543,19 @@ function talk.settle(send)
 			if T.heights[zone.name] ~= height then
 				T.heights[zone.name] = height
 				zone.height = height
+				moved = true
+			end
+		end
+	end
+	-- The words a field is drawn with from the first (words kept for its place) are said to the host again
+	-- once it has the field: it makes one a frame after the page lays it out, and what is said before is lost.
+	for slot, entry in T.words do
+		local name = field_name(slot)
+		if T.fields[name] and not T.filled[name] and b.layout.bounds(name) ~= nil then
+			T.filled[name] = true
+			if entry.value ~= "" then
+				u:field_text(name, false)
+				u:field_text(name, entry.value)
 				moved = true
 			end
 		end
@@ -606,10 +622,15 @@ function talk.sendable()
 	return trimmed(state_of(slot).value) ~= "" and not T.sending[slot]
 end
 
+-- The place the words of a comment on `line` (or on the lines `start` to `line`) of `side` of `path` are written.
+function talk.slot(open, path, line, side, start)
+	return string.format("%s#%d:%s:%s:%d-%d", open.repo, open.number, path, side, start or line, line)
+end
+
 -- Opens the field of a comment on `line` (or on the lines `start` to `line`) of the side `side`, under
 -- that line (`index` of the document). The keyboard goes into it. The reply.
 function talk.comment(open, path, line, side, start, start_side, index)
-	local slot = string.format("%s#%d:%s:%s:%d-%d", open.repo, open.number, path, side, start or line, line)
+	local slot = talk.slot(open, path, line, side, start)
 	T.field = { slot = slot, path = path, line = line, side = side, startLine = start, startSide = start_side, index = index }
 	T.focus = nil
 	T.problems[slot] = nil

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **ghpen stays as you left it when the terminal restarts.** After an update, the filter, the groups you
+  folded, the pull request and file you had open, the line you were on and a comment you had not sent
+  are where you left them.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added

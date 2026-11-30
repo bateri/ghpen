@@ -557,6 +557,40 @@ function diff.is_open()
 	return D.open ~= nil
 end
 
+-- What was read of the file that is open (`build`'s tables): nil while it is asked for, false where it cannot be
+-- shown (it could not be read, it is too large, it has no lines).
+function diff.read()
+	local _, _, entry = current()
+	if entry == nil or entry.state == "loading" then
+		return nil
+	end
+	return entry.built or false
+end
+
+-- Opens the diff of the file `path` of the pull request `info` again, where it was left: `place` is the line the
+-- caret was on (`{ side =, line = }`) and `field` the comment that was begun under a line (`{ line, side, start,
+-- start_side }`), whose words are the page's. The reply, and whether the pull request has the file.
+function diff.restore(info, files, path, place, field)
+	local index = nil
+	for at, file in files do
+		if file.path == path then
+			index = at
+			break
+		end
+	end
+	if index == nil then
+		return nil, false
+	end
+	local reply = diff.show(info, files, index, place)
+	if reply == true then
+		reply = nil
+	end
+	if field ~= nil then
+		reply = b.merge(reply, talk.comment(D.open, path, field.line, field.side, field.start, field.start_side, nil))
+	end
+	return reply, true
+end
+
 -- Goes back to the pull request.
 function diff.close()
 	if D.open == nil then
@@ -714,6 +748,30 @@ local function caret_line()
 	end
 	local row = one.built.rows[line_at(one.name, D.selection.head)]
 	return row ~= nil and row.new or nil
+end
+
+-- Where the diff is, to be opened there again: the file, and the line the caret is on (`line` of the side `side`;
+-- none where the caret is on no line or has not been put yet and no place is waiting). Nil where no diff is open.
+function diff.where()
+	local _, file = current()
+	if D.open == nil or file == nil then
+		return nil
+	end
+	local at = { path = file.path }
+	local place = D.place
+	if place ~= nil then
+		-- (The caret is not in the editor yet: where it is to be put is where it is.)
+		at.side, at.line = place.side == "left" and "left" or "right", place.line
+		return at
+	end
+	local one = selected_item()
+	local row = one ~= nil and one.built.rows[line_at(one.name, D.selection.head)] or nil
+	if row ~= nil and row.new ~= nil then
+		at.side, at.line = "right", row.new
+	elseif row ~= nil and row.old ~= nil then
+		at.side, at.line = "left", row.old
+	end
+	return at
 end
 
 -- --- What the editor tells ------------------------------------------------------------------------

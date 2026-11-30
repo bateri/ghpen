@@ -109,7 +109,10 @@ function panel.openable(row)
 	return KINDS[row.kind] == "note" or row.number ~= nil
 end
 
-local function ask(info)
+-- `restoring`, where the page begins anew with what was open (`panel.restore`), is `{ found, gone }`: the answer
+-- is told to `found`, and where the program says there is none (and nothing was shown before), it is not shown
+-- as a failure but put away, and `gone` is told.
+local function ask(info, restoring)
 	local number = (P.asks[info.id] or 0) + 1
 	P.asks[info.id] = number
 	if info.kind == "note" then
@@ -136,10 +139,20 @@ local function ask(info)
 			if (info.url == nil or info.url == "") and type(result.url) == "string" then
 				info.url = result.url
 			end
+			if restoring ~= nil then
+				return restoring.found(result) or true
+			end
 		else
 			held.error = err ~= nil and (err.message or err.code) or "GitHub did not answer"
 			if held.detail == nil then
 				held.status = "failed"
+				if restoring ~= nil then
+					P.kept[info.id] = nil
+					if P.open == info then
+						panel.close()
+					end
+					return restoring.gone() or true
+				end
 			end
 		end
 		return true
@@ -193,6 +206,15 @@ function panel.reopen(info)
 	P.moves = list.moves()
 	P.want = nil
 	ask(info)
+end
+
+-- Opens again what was open when the page began anew (`info`: `{ kind, id, repo, number, title, state }`). Where
+-- the pull request or the issue is not there any more the list is as it is.
+function panel.restore(info, found, gone)
+	P.open = info
+	P.moves = list.moves()
+	P.want = nil
+	ask(info, { found = found, gone = gone })
 end
 
 function panel.close()

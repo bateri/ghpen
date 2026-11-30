@@ -1,6 +1,7 @@
 -- What the program tells and what the page asks of it (docs/calls.md): `boot`, the topic `lists`, `view`.
 
 local kit = require("../lib/kit")
+local kept = require("../lib/kept")
 local feel = require("./feel")
 local list = require("./list")
 local panel = require("./panel")
@@ -285,8 +286,22 @@ local function listen()
 	end)
 end
 
--- Boots: what the program knows of `gh` and of where it runs, and then the lists.
-function data.start()
+-- Boots: what the program knows of `gh` and of where it runs, and what the page left for itself, are asked
+-- at once, and the lists are asked for when both have come: what was left is put back before the first list
+-- is asked for, and nothing a person could do before the answers comes to be written over by them (the page
+-- is a boot screen until then). `restore(was, failed)` puts what was left back and says what to draw.
+function data.start(restore)
+	local left, failed, answered = nil, false, false
+	-- (Each answer asks: the one that comes second finds both here.)
+	local function begin()
+		if S.boot == nil or not answered or S.remembered then
+			return nil
+		end
+		S.remembered = true
+		local reply = restore(left, failed)
+		listen()
+		return reply
+	end
 	kit.call("boot", {}, function(boot, err)
 		if err then
 			S.boot_error = err.message or err.code
@@ -299,8 +314,11 @@ function data.start()
 		if boot.list ~= nil and LISTS[boot.list] == true then
 			S.list = boot.list
 		end
-		listen()
-		return true
+		return begin() or true
+	end)
+	kept.read(function(was, after_failure)
+		left, failed, answered = was, after_failure, true
+		return kit.take(begin() or true)
 	end)
 end
 
